@@ -1,0 +1,36 @@
+# Python
+**/__pycache__/
+**/*.py[cod]
+**/.venv/
+**/.pytest_cache/
+**/*.egg-info/
+**/.mypy_cache/
+**/.coverage
+**/htmlcov/
+
+# Env & secrets
+**/.env
+!**/.env.example
+
+# Databases & local artifacts
+**/*.db
+storage/evidence/**
+!storage/evidence/.gitkeep
+
+# Models (large binaries — see models/README.md)
+models/*.pt
+models/*.onnx
+models/*.weights
+!models/README.md
+
+# Node / RN
+**/node_modules/
+**/android/app/build/
+**/ios/build/
+**/.metro-health-check*
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
