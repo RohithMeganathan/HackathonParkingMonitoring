@@ -1,4 +1,4 @@
-"""Alert creation, acknowledge, resolve, and cooldown-aware issuance."""
+"""Alert creation, acknowledge, resolve, and one-incident-per-plate issuance."""
 
 from __future__ import annotations
 
@@ -11,14 +11,14 @@ from app.models.alert import Alert
 from app.models.detection import Detection
 from app.repositories.alert_repository import AlertRepository
 from app.repositories.detection_repository import DetectionRepository
-from app.services.cooldown_service import CooldownService
+from app.services.cooldown_service import CooldownService, as_utc
 from app.websocket.hub import build_alert_status_event, live_hub
 
 logger = get_logger(__name__)
 
 
 class AlertService:
-    """Manage unauthorized-vehicle alerts."""
+    """Manage unauthorized-vehicle alerts as one open incident per plate."""
 
     def __init__(self, db: Session) -> None:
         self.db = db
@@ -34,28 +34,30 @@ class AlertService:
         now: datetime | None = None,
     ) -> tuple[Alert | None, bool, float]:
         """
-        Create an alert for a detection unless cooldown blocks it.
+        Create or refresh an alert for a detection.
 
-        Returns (alert_or_none, created, cooldown_remaining_seconds).
-        When blocked, detection is still kept; no new alert is created.
+        Business rules:
+        - Same plate with an active/acknowledged alert = same incident.
+          Refresh last-seen, evidence, and sighting count. Do not create a card.
+        - Extra open cards for that plate are collapsed as duplicates.
+        - Resolve closes the incident. A new alert is allowed only after the
+          post-resolve cooldown (vehicle left and came back).
         """
         moment = now or datetime.now(timezone.utc)
-        in_cooldown, latest, remaining = self.cooldown.is_in_cooldown(
-            detection.plate_number,
-            now=moment,
-        )
-        if in_cooldown and not force:
-            # Update detection linkage context is already stored; optionally refresh image on latest alert.
-            if latest is not None and detection.image_path:
-                latest.image_path = detection.image_path
-                self.repo.update(latest)
-                logger.info(
-                    "Cooldown suppressed by cooldown plate=%s detection_id=%s updated_alert_id=%s",
-                    detection.plate_number,
-                    detection.id,
-                    latest.id,
-                )
-            return None, False, remaining
+        self.collapse_duplicate_open_alerts(plate_number=detection.plate_number, now=moment)
+
+        if not force:
+            open_alert = self.repo.latest_open_for_plate(detection.plate_number)
+            if open_alert is not None:
+                updated = self._refresh_open_incident(open_alert, detection, moment)
+                return updated, False, 0.0
+
+            in_cooldown, _latest, remaining = self.cooldown.is_in_cooldown(
+                detection.plate_number,
+                now=moment,
+            )
+            if in_cooldown:
+                return None, False, remaining
 
         alert = Alert(
             detection_id=detection.id,
@@ -63,6 +65,8 @@ class AlertService:
             image_path=detection.image_path,
             alert_status="active",
             created_at=moment,
+            last_seen_at=moment,
+            sighting_count=1,
         )
         created = self.repo.create(alert)
         logger.info(
@@ -73,7 +77,84 @@ class AlertService:
         )
         return created, True, 0.0
 
+    def _refresh_open_incident(
+        self,
+        alert: Alert,
+        detection: Detection,
+        moment: datetime,
+    ) -> Alert:
+        alert.detection_id = detection.id
+        if detection.image_path:
+            alert.image_path = detection.image_path
+        alert.last_seen_at = moment
+        alert.sighting_count = int(alert.sighting_count or 1) + 1
+        updated = self.repo.update(alert)
+        logger.info(
+            "Open incident refreshed plate=%s alert_id=%s sightings=%s detection_id=%s",
+            updated.plate_number,
+            updated.id,
+            updated.sighting_count,
+            detection.id,
+        )
+        return updated
+
+    def collapse_duplicate_open_alerts(
+        self,
+        *,
+        plate_number: str | None = None,
+        now: datetime | None = None,
+    ) -> int:
+        """
+        Keep the oldest open incident per plate. Mark later open cards duplicate
+        so a parked vehicle cannot appear as three unauthorized vehicles.
+        """
+        moment = now or datetime.now(timezone.utc)
+        if plate_number:
+            groups = {plate_number: self.repo.list_open_for_plate(plate_number)}
+        else:
+            grouped: dict[str, list[Alert]] = {}
+            for row in self.repo.list_open():
+                grouped.setdefault(row.plate_number, []).append(row)
+            groups = grouped
+
+        collapsed = 0
+        for plate, rows in groups.items():
+            if len(rows) < 2:
+                continue
+            keeper = rows[0]
+            extras = rows[1:]
+            newest = extras[-1]
+            newest_seen = newest.last_seen_at or newest.created_at
+            keeper_seen = keeper.last_seen_at or keeper.created_at
+            if newest_seen and (keeper_seen is None or as_utc(newest_seen) > as_utc(keeper_seen)):
+                keeper.last_seen_at = newest_seen
+            if newest.image_path:
+                keeper.image_path = newest.image_path
+            keeper.detection_id = newest.detection_id
+            extra_sightings = sum(int(row.sighting_count or 1) for row in extras)
+            keeper.sighting_count = int(keeper.sighting_count or 1) + extra_sightings
+            self.repo.update(keeper)
+            for extra in extras:
+                extra.alert_status = "duplicate"
+                extra.resolved_at = moment
+                extra.acknowledged_by = extra.acknowledged_by or "system"
+                extra.acknowledged_at = extra.acknowledged_at or moment
+                self.repo.update(extra)
+                collapsed += 1
+                live_hub.broadcast_threadsafe(
+                    build_alert_status_event(alert_id=extra.id, status="resolved")
+                )
+            logger.info(
+                "Collapsed %s duplicate open alerts plate=%s keeper_id=%s sightings=%s",
+                len(extras),
+                plate,
+                keeper.id,
+                keeper.sighting_count,
+            )
+        return collapsed
+
     def list_alerts(self, *, status: str | None = None, limit: int = 100) -> list[Alert]:
+        self.collapse_duplicate_open_alerts()
         return self.repo.list(status=status, limit=limit)
 
     def get(self, alert_id: int) -> Alert | None:
@@ -138,6 +219,8 @@ class AlertService:
             "zone": zone_name or "Reserved Parking",
             "camera_name": "Primary Camera",
             "detected_at": alert.created_at,
+            "last_seen_at": alert.last_seen_at or alert.created_at,
+            "sighting_count": int(alert.sighting_count or 1),
             "acknowledged_by": alert.acknowledged_by,
             "acknowledged_at": alert.acknowledged_at,
             "resolved_at": alert.resolved_at,

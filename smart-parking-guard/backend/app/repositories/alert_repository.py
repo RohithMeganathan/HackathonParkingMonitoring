@@ -1,11 +1,16 @@
 """Alert persistence."""
 
-from datetime import datetime, timedelta, timezone
+from __future__ import annotations
+
+from datetime import datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.alert import Alert
+
+OPEN_STATUSES = ("active", "acknowledged")
+INCIDENT_STATUSES = ("active", "acknowledged", "resolved")
 
 
 class AlertRepository:
@@ -36,22 +41,63 @@ class AlertRepository:
         stmt = select(Alert)
         if status:
             stmt = stmt.where(Alert.alert_status == status)
+        else:
+            stmt = stmt.where(Alert.alert_status.in_(INCIDENT_STATUSES))
         stmt = stmt.order_by(Alert.created_at.desc()).limit(limit)
         return list(self.db.scalars(stmt).all())
 
     def latest_for_plate(self, plate_number: str) -> Alert | None:
         stmt = (
             select(Alert)
-            .where(Alert.plate_number == plate_number)
+            .where(
+                Alert.plate_number == plate_number,
+                Alert.alert_status.in_(INCIDENT_STATUSES),
+            )
             .order_by(Alert.created_at.desc())
             .limit(1)
         )
         return self.db.scalars(stmt).first()
 
+    def latest_open_for_plate(self, plate_number: str) -> Alert | None:
+        stmt = (
+            select(Alert)
+            .where(
+                Alert.plate_number == plate_number,
+                Alert.alert_status.in_(OPEN_STATUSES),
+            )
+            .order_by(Alert.created_at.asc())
+            .limit(1)
+        )
+        return self.db.scalars(stmt).first()
+
+    def list_open_for_plate(self, plate_number: str) -> list[Alert]:
+        stmt = (
+            select(Alert)
+            .where(
+                Alert.plate_number == plate_number,
+                Alert.alert_status.in_(OPEN_STATUSES),
+            )
+            .order_by(Alert.created_at.asc())
+        )
+        return list(self.db.scalars(stmt).all())
+
+    def list_open(self) -> list[Alert]:
+        stmt = (
+            select(Alert)
+            .where(Alert.alert_status.in_(OPEN_STATUSES))
+            .order_by(Alert.created_at.asc())
+        )
+        return list(self.db.scalars(stmt).all())
+
     def count_for_plate_since(self, plate_number: str, since: datetime) -> int:
+        """Count distinct incidents (excludes collapsed duplicate rows)."""
         stmt = (
             select(func.count())
             .select_from(Alert)
-            .where(Alert.plate_number == plate_number, Alert.created_at >= since)
+            .where(
+                Alert.plate_number == plate_number,
+                Alert.created_at >= since,
+                Alert.alert_status.in_(INCIDENT_STATUSES),
+            )
         )
         return int(self.db.scalar(stmt) or 0)

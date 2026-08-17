@@ -18,7 +18,7 @@ class ParkingZoneRepository:
         return list(self.db.scalars(stmt).all())
 
     def list_active(self, camera_id: str | None = None) -> list[ParkingZone]:
-        stmt = select(ParkingZone).where(ParkingZone.active.is_(True))
+        stmt = select(ParkingZone).where(ParkingZone.active == True)  # noqa: E712
         if camera_id:
             stmt = stmt.where(
                 (ParkingZone.camera_id == camera_id) | (ParkingZone.camera_id.is_(None))

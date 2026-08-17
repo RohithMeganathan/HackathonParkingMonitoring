@@ -61,6 +61,8 @@ CREATE TABLE IF NOT EXISTS alerts (
     acknowledged_at  DATETIME,
     resolved_at      DATETIME,
     created_at       DATETIME,
+    last_seen_at     DATETIME,
+    sighting_count   INTEGER      NOT NULL DEFAULT 1,
     FOREIGN KEY (detection_id) REFERENCES detections (id)
 );
 

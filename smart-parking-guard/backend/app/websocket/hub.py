@@ -203,3 +203,34 @@ def build_alert_status_event(
         "status": status,
         "timestamp": timestamp or _utc_now_iso(),
     }
+
+
+def build_alert_updated_event(
+    *,
+    alert_id: int | str,
+    plate_number: str,
+    status: str,
+    sighting_count: int,
+    last_seen_at: datetime | str | None = None,
+    image_url: str | None = None,
+    plate_image_url: str | None = None,
+    timestamp: str | None = None,
+) -> dict[str, Any]:
+    if isinstance(last_seen_at, datetime):
+        last_seen = last_seen_at.isoformat()
+    else:
+        last_seen = last_seen_at or _utc_now_iso()
+    payload: dict[str, Any] = {
+        "event": "alert_updated",
+        "alertId": str(alert_id),
+        "plateNumber": plate_number,
+        "status": status,
+        "sightingCount": int(sighting_count),
+        "lastSeenAt": last_seen,
+        "timestamp": timestamp or _utc_now_iso(),
+    }
+    if image_url is not None:
+        payload["imageUrl"] = image_url
+    if plate_image_url is not None:
+        payload["plateImageUrl"] = plate_image_url
+    return payload

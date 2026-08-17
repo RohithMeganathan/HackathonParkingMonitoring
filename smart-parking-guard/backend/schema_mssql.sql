@@ -128,6 +128,8 @@ BEGIN
         acknowledged_at  DATETIME2(0)   NULL,
         resolved_at      DATETIME2(0)   NULL,
         created_at       DATETIME2(0)   NULL,
+        last_seen_at     DATETIME2(0)   NULL,
+        sighting_count   INT            NOT NULL CONSTRAINT DF_alerts_sighting_count DEFAULT (1),
         CONSTRAINT FK_alerts_detections
             FOREIGN KEY (detection_id) REFERENCES dbo.detections (id)
     );

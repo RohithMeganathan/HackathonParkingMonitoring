@@ -59,7 +59,8 @@ def test_dashboard_latest_detection_includes_owner(client: TestClient, db_sessio
 
 def test_repeat_offenders(client: TestClient, db_session: Session) -> None:
     now = datetime.now(timezone.utc)
-    for _ in range(2):
+    statuses = ("resolved", "active")
+    for status in statuses:
         det = Detection(
             plate_number="TN99ZZ0001",
             vehicle_confidence=0.8,
@@ -73,8 +74,10 @@ def test_repeat_offenders(client: TestClient, db_session: Session) -> None:
             Alert(
                 detection_id=det.id,
                 plate_number="TN99ZZ0001",
-                alert_status="active",
+                alert_status=status,
                 created_at=now,
+                resolved_at=now if status == "resolved" else None,
+                sighting_count=1,
             )
         )
     db_session.commit()

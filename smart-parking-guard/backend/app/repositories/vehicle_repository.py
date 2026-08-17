@@ -42,8 +42,8 @@ class VehicleRepository:
             count_stmt = count_stmt.where(filter_expr)
 
         if authorized is not None:
-            stmt = stmt.where(Vehicle.authorized.is_(authorized))
-            count_stmt = count_stmt.where(Vehicle.authorized.is_(authorized))
+            stmt = stmt.where(Vehicle.authorized == authorized)
+            count_stmt = count_stmt.where(Vehicle.authorized == authorized)
 
         total = int(self.db.scalar(count_stmt) or 0)
         items = list(

@@ -66,3 +66,16 @@ def _ensure_sqlite_columns() -> None:
                 text("ALTER TABLE detections ADD COLUMN vehicle_image_path VARCHAR(512)")
             )
             logger.info("Added detections.vehicle_image_path column")
+
+        alert_rows = connection.execute(text("PRAGMA table_info(alerts)")).fetchall()
+        if not alert_rows:
+            return
+        alert_cols = {row[1] for row in alert_rows}
+        if "last_seen_at" not in alert_cols:
+            connection.execute(text("ALTER TABLE alerts ADD COLUMN last_seen_at DATETIME"))
+            logger.info("Added alerts.last_seen_at column")
+        if "sighting_count" not in alert_cols:
+            connection.execute(
+                text("ALTER TABLE alerts ADD COLUMN sighting_count INTEGER DEFAULT 1")
+            )
+            logger.info("Added alerts.sighting_count column")

@@ -29,6 +29,7 @@ class DashboardService:
         self.vehicles = VehicleRepository(db)
 
     def summary(self) -> DashboardSummary:
+        self.alerts.collapse_duplicate_open_alerts()
         now = datetime.now(timezone.utc)
         start = datetime(now.year, now.month, now.day, tzinfo=timezone.utc)
 
@@ -91,7 +92,10 @@ class DashboardService:
         )
         stmt = (
             select(Alert.plate_number, func.count().label("violations"))
-            .where(Alert.created_at >= moment)
+            .where(
+                Alert.created_at >= moment,
+                Alert.alert_status.in_(("active", "acknowledged", "resolved")),
+            )
             .group_by(Alert.plate_number)
             .having(func.count() >= min_violations)
             .order_by(func.count().desc(), Alert.plate_number.asc())
@@ -114,7 +118,11 @@ class DashboardService:
                     plate_number=plate,
                     violations=int(violations),
                     owner_name=vehicle.owner_name if vehicle else None,
-                    last_seen_at=last_alert.created_at if last_alert else None,
+                    last_seen_at=(
+                        (last_alert.last_seen_at or last_alert.created_at)
+                        if last_alert
+                        else None
+                    ),
                     image_url=evidence_media_url(
                         self.request,
                         last_alert.image_path if last_alert else None,

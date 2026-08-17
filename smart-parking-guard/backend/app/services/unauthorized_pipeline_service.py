@@ -16,7 +16,7 @@ from app.services.authorization_service import AuthorizationService
 from app.services.detection_service import DetectionService
 from app.services.evidence_service import EvidencePaths
 from app.utils.plate import normalize_plate_number
-from app.websocket.hub import build_vehicle_event, live_hub
+from app.websocket.hub import build_alert_updated_event, build_vehicle_event, live_hub
 
 logger = get_logger(__name__)
 
@@ -126,7 +126,7 @@ class UnauthorizedPipelineService:
             now=moment,
         )
 
-        # Unauthorized events must be sent immediately when an alert is created.
+        # New incident: notify immediately. Same vehicle still present: refresh only.
         if created and alert is not None:
             unauth_kwargs = {
                 **event_kwargs,
@@ -138,6 +138,22 @@ class UnauthorizedPipelineService:
                 build_vehicle_event("unauthorized_vehicle", **unauth_kwargs)
             )
             message = "Unauthorized alert created"
+        elif alert is not None:
+            live_hub.broadcast_threadsafe(
+                build_alert_updated_event(
+                    alert_id=alert.id,
+                    plate_number=normalized,
+                    status=alert.alert_status,
+                    sighting_count=int(alert.sighting_count or 1),
+                    last_seen_at=alert.last_seen_at,
+                    image_url=image_url or detection.image_path,
+                    plate_image_url=detection.plate_image_path,
+                )
+            )
+            message = (
+                f"Same vehicle still present — incident updated "
+                f"(sighting #{int(alert.sighting_count or 1)})"
+            )
         else:
             message = (
                 f"Detection saved; alert suppressed by cooldown ({remaining:.0f}s remaining)"
@@ -147,7 +163,7 @@ class UnauthorizedPipelineService:
             plate_number=normalized,
             authorized=False,
             detection=detection,
-            alert=alert if created else None,
+            alert=alert,
             alert_created=created,
             cooldown_remaining_seconds=remaining,
             evidence=evidence,

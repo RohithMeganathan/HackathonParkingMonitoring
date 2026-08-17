@@ -1,122 +1,95 @@
-# Mobile (React Native CLI)
+# Smart Parking Guard — Mobile App
 
-Target layout for the Smart Parking Guard mobile app.
+AI-powered parking security **security monitoring & administration app**, built with
+React Native CLI + TypeScript. Turns an organization's existing Wi‑Fi/IP surveillance
+camera into a live detection → verification → evidence → alert pipeline for security
+personnel.
 
-## Existing app
+This is a fresh scaffold (no existing RN CLI project was present to extend), built to
+the spec: clean architecture, reusable components, real API/WebSocket integration
+points, no fake data in the shipped code paths.
 
-Runtime source of truth:
+## 1. Setup
 
-`D:\Hackton\App\SmartParkingGuard\SmartParkingGuard`
+```bash
+npm install
+cp .env.example .env
+# edit .env with your backend's real API_BASE_URL and WS_URL
 
-That app includes Splash, Login, Dashboard, Live Monitoring, Alerts, Vehicles, Settings, parking zones, React Query, Paper UI, and a WebSocket client for `/ws/live`.
+# iOS only
+cd ios && pod install && cd ..
 
-## Phase 12 — wire to live backend
-
-Backend (this repo) now exposes the mobile auth/dashboard stubs:
-
-| Endpoint | Purpose |
-|----------|---------|
-| `POST /api/auth/login` | JWT login (`ADMIN_EMAIL` / `ADMIN_PASSWORD`) |
-| `POST /api/auth/logout` | Acknowledge logout |
-| `GET /api/auth/me` | Current operator |
-| `GET /api/dashboard` | Home summary |
-| `GET /api/vehicles/{id}/history` | Stub `[]` until Phase 13 |
-
-### Demo credentials
-
-- Email: `admin@smartparking.guard`
-- Password: `admin123`
-
-### Point the app at the API
-
-1. Start backend on port **8011** (or update `.env`):
-
-```powershell
-cd D:\Hackton\HacktonCode\smart-parking-guard\backend
-.\.venv\Scripts\activate
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8011
-```
-
-2. App `.env` (Android emulator):
-
-```
-API_BASE_URL=http://10.0.2.2:8011/api
-WS_URL=ws://10.0.2.2:8011/ws/live
-```
-
-iOS simulator: use `localhost` instead of `10.0.2.2`. Physical device: use your LAN IP.
-
-3. Run the app:
-
-```powershell
-cd D:\Hackton\App\SmartParkingGuard\SmartParkingGuard
-npm start
-# other terminal
 npx react-native run-android
+# or
+npx react-native run-ios
 ```
 
-## Sync plan
+Requires a React Native 0.74 toolchain (Node 18+, JDK 17, Android SDK 34 / Xcode 15).
 
-- **Phase 12:** Auth + dashboard stubs + mobile env/API alignment
-- **Phase 13:** Rich dashboard (repeat offenders, evidence URLs, vehicle history)
-- **Phase 14:** Live monitoring AI loop + WebSocket overlays on the mobile feed
-- **Phase 15:** Alerts list/details, in-app banner, acknowledge/resolve
-- **Phase 16:** Vehicle registry CRUD + authorize/deauthorize
-- **Phase 17:** Settings wired to live backend config
-- **Phases 18–20:** Docker, testing, final demo
+> **Note on this delivery:** this scaffold was generated in a sandboxed environment
+> with no network access and no Android/iOS toolchain, so `npm install`,
+> `tsc --noEmit`, and the Android/iOS build could not be run here. Run those three
+> steps first thing after unzipping — they're the fastest way to catch anything that
+> needs adjusting for your exact RN/toolchain versions.
 
-## Phase 17 notes
+## 2. Architecture
 
-Settings screen loads/saves via:
+```
+src/
+  api/            Axios service modules — one file per resource, matching the
+                   REST endpoints in the spec (dashboard, vehicles, alerts,
+                   camera, parking zones, auth)
+  components/     Reusable presentational components (StatCard, AlertCard,
+                   DetectionCard, CameraStatus, VehicleCard, badges, states)
+  screens/        One folder per screen, matching the 11-screen spec
+  navigation/     Auth stack, bottom tabs (Home/Monitor/Alerts/Vehicles),
+                   root stack (modal-style screens: Settings, Zone Config,
+                   Alert Details, Vehicle Details/Registration)
+  services/       websocketService (reconnecting WS client + pub/sub),
+                   notificationService (in-app alert banner + sound hook),
+                   authStorage (token persistence)
+  hooks/          React Query hooks wiring screens to the API + WS layer
+  context/        AuthContext — JWT session state, bootstraps from storage
+  types/          Shared TypeScript interfaces per domain
+  theme/          Color system, typography, spacing — dark security-console palette
+  utils/          Date formatting, form validation
+  config/         Environment config (no hardcoded URLs/credentials)
+```
 
-- `GET /api/settings`
-- `PUT /api/settings`
+## 3. Backend integration points
 
-Includes camera type (demo/http/rtsp), stream URL/username, write-only password, AI thresholds, cooldown, live monitoring, parking zones link, and local notification toggles. Camera passwords are never returned by the API.
+Everything is wired against a clean abstraction, clearly marked, so you can point it
+at your real backend without touching UI code:
 
-## Phase 16 notes
+- **REST base URL**: `src/config/env.ts` reads `API_BASE_URL` from `.env`.
+- **WebSocket URL**: same file, `WS_URL`. Connects to `/ws/live` per spec, appended
+  with `?token=<jwt>`.
+- **Auth**: `src/api/authApi.ts` posts to `/auth/login`; JWT is stored via
+  `src/services/authStorage.ts` (AsyncStorage in this scaffold — swap for
+  `react-native-keychain` before shipping to production).
+- **WS event contract**: `src/types/websocket.ts` matches the spec's payload shape
+  (`vehicle_detected`, `authorized_vehicle`, `unauthorized_vehicle`, `camera_status`,
+  `system_status`).
+- **Push notifications**: `src/services/notificationService.ts` has a marked
+  integration point for FCM/Notifee if you want alerts to reach the app in the
+  background — the in-app banner + sound path works foregrounded, which is enough
+  for a live hackathon demo.
+- **Bounding boxes for the AI overlay**: `src/screens/LiveMonitoringScreen/DetectionOverlay.tsx`
+  expects normalized (0–1) `boundingBox.vehicle` / `boundingBox.plate` rects from the
+  backend per detection event. Until the backend sends real coordinates, only the
+  illustrative zone boundary renders — vehicle/plate boxes simply won't draw (no fake
+  boxes are shown).
 
-Admins can manage the reserved-parking vehicle registry:
+## 4. What's intentionally NOT built
 
-- List / search / filter authorized vs unauthorized
-- Register, edit, delete vehicles
-- `POST /api/vehicles/{id}/authorize` and `/deauthorize`
-- `POST /api/vehicle/check` for plate authorization lookup
-- Detection history on vehicle details
+Per the spec's implementation rules, no screens beyond the 11 listed, no fake
+random data baked into the shipped code, and no insecure/mock auth flow — every
+screen has loading, empty, and error states, and the WebSocket client reconnects
+with backoff rather than requiring a manual refresh.
 
-## Phase 15 notes
+## 5. Demo flow
 
-Unauthorized alerts show a strong visual treatment and support:
-
-- Live banner on unauthorized WebSocket events (tap → Alert Details)
-- Filters: All / Active / Acked / Resolved
-- Evidence images via `/api/evidence/media/...`
-- Acknowledge + Resolve actions
-- Tab badge for active alerts
-- `alertId` included on `unauthorized_vehicle` WS payloads
-
-## Phase 14 notes
-
-While a mobile client is connected to `/ws/live`, the backend processes demo/IP camera frames:
-
-Camera → YOLO → reserved zone → plate → EasyOCR → authorization → evidence/alert → WebSocket
-
-Endpoints:
-
-- `GET /api/live/status`
-- `POST /api/live/process` (single cycle for demos)
-
-WebSocket vehicle events now include `boundingBox`, `zonePolygon`, and `imageUrl` (`/api/evidence/media/live/latest_frame.jpg`).
-
-## Phase 13 notes
-
-Dashboard now returns:
-
-- Today counts (vehicles / authorized / unauthorized / active alerts)
-- `repeatOffenders` (plates with ≥2 alerts today)
-- Latest alert + latest detection (with owner + public evidence image URLs)
-- `GET /api/repeat-offenders`
-- Real `GET /api/vehicles/{id}/history` from detections
-- Evidence images at `/api/evidence/media/...`
-
-Do **not** use Expo.
+The Dashboard → Live Monitoring → Alerts → Alert Details → Acknowledge/Resolve path
+in `19. HACKATHON DEMO FLOW` of the spec is fully wired end-to-end: an
+`unauthorized_vehicle` WS event updates the dashboard stats, prepends the alert list,
+and flips the Live Monitoring detail panel — no manual refresh anywhere in that path.

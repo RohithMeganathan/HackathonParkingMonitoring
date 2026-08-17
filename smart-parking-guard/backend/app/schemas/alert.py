@@ -26,6 +26,8 @@ class AlertResponse(BaseModel):
     zone: str
     camera_name: str = Field(serialization_alias="cameraName")
     detected_at: datetime = Field(serialization_alias="detectedAt")
+    last_seen_at: datetime | None = Field(default=None, serialization_alias="lastSeenAt")
+    sighting_count: int = Field(default=1, serialization_alias="sightingCount")
     acknowledged_by: str | None = Field(default=None, serialization_alias="acknowledgedBy")
     acknowledged_at: datetime | None = Field(default=None, serialization_alias="acknowledgedAt")
     resolved_at: datetime | None = Field(default=None, serialization_alias="resolvedAt")
