@@ -2,7 +2,13 @@
 
 import pytest
 
-from app.utils.plate import is_plausible_plate_number, normalize_plate_number
+from app.utils.plate import (
+    format_plate_display,
+    is_plausible_plate_number,
+    normalize_plate_from_ocr,
+    normalize_plate_number,
+    repair_indian_plate_ocr,
+)
 
 
 @pytest.mark.parametrize(
@@ -32,3 +38,25 @@ def test_normalize_plate_number(raw: str, expected: str) -> None:
 )
 def test_is_plausible_plate_number(plate: str, expected: bool) -> None:
     assert is_plausible_plate_number(plate) is expected
+
+
+def test_repair_scrambled_two_line_ocr() -> None:
+  # Bottom line read first; 4 misread as L (real plate TN 50 AK 4747).
+    repaired = repair_indian_plate_ocr("AK L7L7 TN50")
+    assert repaired == "TN50AK4747"
+    assert is_plausible_plate_number(repaired)
+
+
+def test_normalize_plate_from_ocr_repairs_before_return() -> None:
+    assert normalize_plate_from_ocr("AKL7L7TN50") == "TN50AK4747"
+
+
+def test_repair_tt_misread_as_tn_shuffled() -> None:
+    """TN 50 / AK 4747 plate misread as AK47TT5047."""
+    assert not is_plausible_plate_number("AK47TT5047")
+    assert repair_indian_plate_ocr("AK47TT5047") == "TN50AK4747"
+    assert normalize_plate_from_ocr("AK47TT5047") == "TN50AK4747"
+
+
+def test_format_plate_display() -> None:
+    assert format_plate_display("TN50AK4747") == "TN 50 AK 4747"

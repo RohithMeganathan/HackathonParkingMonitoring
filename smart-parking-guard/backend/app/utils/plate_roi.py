@@ -9,6 +9,7 @@ def plate_search_rois(
     frame_height: int,
     *,
     vehicle_type: str = "car",
+    max_bands: int = 2,
 ) -> list[tuple[int, int, int, int]]:
     """
     Return tight ROIs for plate YOLO / OCR inside a vehicle detection box.
@@ -45,4 +46,4 @@ def plate_search_rois(
         ry2 = min(frame_height, y1 + int(bh * bottom))
         if rx2 - rx1 >= 40 and ry2 - ry1 >= 16:
             rois.append((rx1, ry1, rx2, ry2))
-    return rois
+    return rois[:max_bands]

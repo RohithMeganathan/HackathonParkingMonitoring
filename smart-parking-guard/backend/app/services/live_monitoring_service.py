@@ -16,7 +16,7 @@ from app.services.evidence_service import EvidenceService
 from app.services.ocr_app_service import OCRApplicationService
 from app.services.unauthorized_pipeline_service import UnauthorizedPipelineService
 from app.utils.geometry import pixel_bbox_to_normalized
-from app.utils.plate import is_plausible_plate_number, normalize_plate_number
+from app.utils.plate import is_plausible_plate_number, normalize_plate_from_ocr, normalize_plate_number
 from app.websocket.hub import (
     build_camera_status_event,
     build_frame_update_event,
@@ -98,7 +98,7 @@ class LiveMonitoringService:
                 frame,
                 use_vehicle_rois=True,
                 enforce_zones=False,
-                vehicles=vehicles,
+                vehicles=[primary_vehicle],
                 allow_full_frame_fallback=False,
             )
         except Exception as exc:  # noqa: BLE001
@@ -106,10 +106,13 @@ class LiveMonitoringService:
             ocr_payload = {"best": None, "readings": []}
 
         best = ocr_payload.get("best") if isinstance(ocr_payload, dict) else None
-        if best and best.get("normalized_text"):
-            candidate = normalize_plate_number(best["normalized_text"])
+        if best and (best.get("normalized_text") or best.get("plate_text")):
+            raw_text = str(best.get("plate_text") or best.get("normalized_text") or "")
+            candidate = normalize_plate_from_ocr(raw_text)
             if is_plausible_plate_number(candidate):
-                plate_number = self._confirm_plate_reading(candidate)
+                plate_number = self._confirm_plate_reading(
+                    candidate, ocr_confidence=float(best.get("ocr_confidence") or 0.0)
+                )
                 if plate_number:
                     ocr_confidence = float(best.get("ocr_confidence") or 0.0)
                     if best.get("bbox"):
@@ -187,8 +190,11 @@ class LiveMonitoringService:
             image_url=image_url,
         )
 
-    def _confirm_plate_reading(self, candidate: str) -> str | None:
+    def _confirm_plate_reading(self, candidate: str, *, ocr_confidence: float = 0.0) -> str | None:
         """Require the same plate on consecutive frames before alerting."""
+        if ocr_confidence >= 0.72 and is_plausible_plate_number(candidate):
+            self._plate_buffer.clear()
+            return candidate
         self._plate_buffer.append(candidate)
         if len(self._plate_buffer) > self._PLATE_BUFFER_SIZE:
             self._plate_buffer.pop(0)

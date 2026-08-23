@@ -4,6 +4,7 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { colors, radius, spacing, typography, elevation } from '@theme/index';
 import { AlertItem } from '@types/alert';
 import { formatDateTime } from '@utils/dateUtils';
+import { formatPlateDisplay } from '@utils/plateUtils';
 import { StatusBadge } from './StatusBadge';
 
 interface AlertCardProps {
@@ -44,7 +45,7 @@ export const AlertCard: React.FC<AlertCardProps> = ({ alert, onPress }) => {
         {isActive && <Text style={styles.unauthorizedLabel}>UNAUTHORIZED VEHICLE</Text>}
         <View style={styles.headerRow}>
           {isActive && <Icon name="alert" size={14} color={colors.danger} style={{ marginRight: spacing.xs }} />}
-          <Text style={styles.plate}>{alert.plateNumber}</Text>
+          <Text style={styles.plate}>{formatPlateDisplay(alert.plateNumber)}</Text>
         </View>
         <Text style={styles.zone} numberOfLines={1}>{alert.cameraName}</Text>
         <View style={styles.metaRow}>

@@ -53,7 +53,7 @@ class Settings(BaseSettings):
 
     detection_cooldown_seconds: int = Field(default=60, alias="DETECTION_COOLDOWN_SECONDS")
     vehicle_confidence_threshold: float = Field(
-        default=0.40,
+        default=0.35,
         alias="VEHICLE_CONFIDENCE_THRESHOLD",
     )
     ocr_confidence_threshold: float = Field(default=0.50, alias="OCR_CONFIDENCE_THRESHOLD")

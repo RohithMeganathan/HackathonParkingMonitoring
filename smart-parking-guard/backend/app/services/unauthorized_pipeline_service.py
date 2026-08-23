@@ -15,7 +15,7 @@ from app.services.alert_service import AlertService
 from app.services.authorization_service import AuthorizationService
 from app.services.detection_service import DetectionService
 from app.services.evidence_service import EvidenceMediaIds
-from app.utils.plate import normalize_plate_number
+from app.utils.plate import normalize_plate_from_ocr, normalize_plate_number
 from app.websocket.hub import build_alert_updated_event, build_vehicle_event, live_hub
 
 logger = get_logger(__name__)
@@ -69,7 +69,7 @@ class UnauthorizedPipelineService:
     ) -> UnauthorizedProcessResult:
         moment = when or datetime.now(timezone.utc)
         auth = self.auth.check_vehicle(plate_number)
-        normalized = auth.plate_number or normalize_plate_number(plate_number) or "UNKNOWN"
+        normalized = auth.plate_number or normalize_plate_from_ocr(plate_number) or normalize_plate_number(plate_number) or "UNKNOWN"
         ts = moment.isoformat()
         resolved_type = vehicle_type or (
             auth.vehicle.vehicle_type if auth.vehicle else None

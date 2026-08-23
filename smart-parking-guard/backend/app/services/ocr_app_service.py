@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from fastapi import HTTPException, status
 
-from app.ai.errors import ModelNotAvailableError
+from app.ai.license_plate_detector import PLATE_YOLO_INFERENCE_CONF
 from app.ai.manager import (
     license_plate_detector_manager,
     ocr_service_manager,
@@ -21,7 +21,7 @@ from app.core.logging import get_logger
 from app.core.runtime_settings import get_runtime_settings
 from app.models.parking_zone import ParkingZone
 from app.services.parking_zone_service import ParkingZoneService
-from app.utils.plate import is_plausible_plate_number
+from app.utils.plate import is_plausible_plate_number, normalize_plate_from_ocr
 from app.utils.plate_roi import plate_search_rois
 
 logger = get_logger(__name__)
@@ -78,7 +78,6 @@ class OCRApplicationService:
         )
         runtime = get_runtime_settings().get()
         ocr_threshold = runtime.ocr_confidence_threshold
-        plate_threshold = runtime.license_plate_confidence_threshold
         readings: list[dict] = []
 
         if not plates:
@@ -89,7 +88,7 @@ class OCRApplicationService:
                     result = ocr.read_plate(frame)
                     readings.append(self._reading_payload(result, plate=None, crop_b64=None))
             elif use_vehicle_rois and vehicles:
-                plates = self._heuristic_plate_regions(frame, vehicles)
+                plates = self._heuristic_plate_regions(frame, vehicles, max_bands=1)
                 logger.info(
                     "Plate YOLO found nothing — trying OCR on %s rear plate band(s)",
                     len(plates),
@@ -108,7 +107,8 @@ class OCRApplicationService:
             h, w = frame.shape[:2]
             for plate in plates:
                 is_heuristic = plate.class_name == HEURISTIC_PLATE_CLASS
-                if not is_heuristic and plate.confidence < plate_threshold:
+                min_conf = PLATE_YOLO_INFERENCE_CONF if not is_heuristic else 0.0
+                if not is_heuristic and plate.confidence < min_conf:
                     continue
                 x1, y1, x2, y2 = plate.bbox
                 pad_x = max(6, int((x2 - x1) * 0.12))
@@ -125,22 +125,7 @@ class OCRApplicationService:
                     crop_b64 = base64.b64encode(encoded.tobytes()).decode("ascii")
                 readings.append(self._reading_payload(result, plate=plate, crop_b64=crop_b64))
 
-        accepted = [
-            item
-            for item in readings
-            if item["normalized_text"]
-            and item["ocr_confidence"] >= ocr_threshold
-            and is_plausible_plate_number(item["normalized_text"])
-        ]
-        if not accepted:
-            accepted = [
-                item
-                for item in readings
-                if item["normalized_text"]
-                and len(item["normalized_text"]) >= 6
-                and item["ocr_confidence"] >= ocr_threshold
-            ]
-        best = max(accepted, key=lambda item: item["ocr_confidence"]) if accepted else None
+        best = self._pick_best_reading(readings, ocr_threshold)
 
         return {
             "count": len(readings),
@@ -175,6 +160,42 @@ class OCRApplicationService:
             "frame_height": int(image.shape[0]),
             "model_ready": True,
         }
+
+    @staticmethod
+    def _pick_best_reading(readings: list[dict], ocr_threshold: float) -> dict | None:
+        if not readings:
+            return None
+
+        plausible = [
+            item
+            for item in readings
+            if item.get("normalized_text")
+            and item["ocr_confidence"] >= ocr_threshold
+            and is_plausible_plate_number(item["normalized_text"])
+        ]
+        if plausible:
+            return max(plausible, key=lambda item: item["ocr_confidence"])
+
+        merged_raw = " ".join(
+            str(item.get("plate_text") or item.get("normalized_text") or "").strip()
+            for item in readings
+            if item.get("plate_text") or item.get("normalized_text")
+        )
+        merged_norm = normalize_plate_from_ocr(merged_raw)
+        if merged_norm and is_plausible_plate_number(merged_norm):
+            conf = max(
+                (float(item["ocr_confidence"]) for item in readings if item.get("ocr_confidence")),
+                default=0.0,
+            )
+            if conf >= ocr_threshold:
+                base = max(readings, key=lambda item: float(item.get("ocr_confidence") or 0))
+                return {
+                    **base,
+                    "plate_text": merged_raw,
+                    "normalized_text": merged_norm,
+                    "ocr_confidence": conf,
+                }
+        return None
 
     def _find_plates(
         self,
@@ -240,6 +261,8 @@ class OCRApplicationService:
     def _heuristic_plate_regions(
         frame: np.ndarray,
         vehicles: list[VehicleDetection],
+        *,
+        max_bands: int = 1,
     ) -> list[PlateDetection]:
         """
         When plate YOLO misses, OCR tight rear-center bands inside each vehicle box.
@@ -247,9 +270,10 @@ class OCRApplicationService:
         h, w = frame.shape[:2]
         regions: list[PlateDetection] = []
         for vehicle in vehicles:
-            for roi in plate_search_rois(
-                vehicle.bbox, w, h, vehicle_type=vehicle.class_name
-            ):
+            rois = plate_search_rois(
+                vehicle.bbox, w, h, vehicle_type=vehicle.class_name, max_bands=max_bands
+            )
+            for roi in rois:
                 regions.append(
                     PlateDetection(
                         confidence=0.0,
@@ -288,7 +312,9 @@ class OCRApplicationService:
     ) -> dict:
         payload = {
             "plate_text": result.plate_text,
-            "normalized_text": result.normalized_text,
+            "normalized_text": normalize_plate_from_ocr(
+                result.plate_text or result.normalized_text
+            ),
             "ocr_confidence": result.confidence,
             "raw_text": result.raw_text,
             "plate_confidence": plate.confidence if plate else None,

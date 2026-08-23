@@ -9,7 +9,7 @@ import numpy as np
 
 from app.ai.errors import ModelNotAvailableError
 from app.core.logging import get_logger
-from app.utils.plate import normalize_plate_number
+from app.utils.plate import normalize_plate_from_ocr, normalize_plate_number
 
 logger = get_logger(__name__)
 
@@ -170,7 +170,7 @@ class OCRService:
         joined_norm = normalize_plate_number(raw_joined)
         best_norm = normalize_plate_number(best_text)
         chosen_raw = raw_joined if len(joined_norm) > len(best_norm) else best_text
-        chosen_norm = normalize_plate_number(chosen_raw)
+        chosen_norm = normalize_plate_from_ocr(chosen_raw)
 
         # Confidence: average of fragments that contributed, weighted by length when joining.
         if chosen_raw == raw_joined and len(ranked) > 1:

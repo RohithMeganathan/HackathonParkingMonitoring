@@ -14,6 +14,7 @@ import { colors, radius, spacing, typography, elevation } from '@theme/index';
 import { alertApi } from '@api/alertApi';
 import { useAlerts } from '@hooks/useAlerts';
 import { formatFullDateTime } from '@utils/dateUtils';
+import { formatPlateDisplay } from '@utils/plateUtils';
 import { RootStackParamList } from '@navigation/types';
 
 type Route = RouteProp<RootStackParamList, 'AlertDetails'>;
@@ -90,7 +91,7 @@ export const AlertDetailsScreen: React.FC = () => {
           <View style={styles.fieldRow}>
             <View style={styles.field}>
               <Text style={styles.fieldLabel}>Plate</Text>
-              <Text style={styles.fieldValuePlate}>{alert.plateNumber}</Text>
+              <Text style={styles.fieldValuePlate}>{formatPlateDisplay(alert.plateNumber)}</Text>
             </View>
             <View style={styles.field}>
               <Text style={styles.fieldLabel}>Status</Text>

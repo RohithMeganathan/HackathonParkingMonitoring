@@ -11,7 +11,7 @@ from app.core.logging import get_logger
 from app.models.detection import Detection
 from app.repositories.detection_repository import DetectionRepository
 from app.services.evidence_service import EvidenceMediaIds, EvidenceService
-from app.utils.plate import normalize_plate_number
+from app.utils.plate import normalize_plate_from_ocr, normalize_plate_number
 
 logger = get_logger(__name__)
 
@@ -38,7 +38,7 @@ class DetectionService:
     ) -> tuple[Detection, EvidenceMediaIds]:
         """Save evidence to media_files and create a Detection row."""
         moment = when or datetime.now(timezone.utc)
-        normalized = normalize_plate_number(plate_number) or "UNKNOWN"
+        normalized = normalize_plate_from_ocr(plate_number) or normalize_plate_number(plate_number) or "UNKNOWN"
         media_ids = self.evidence.save_evidence(
             frame,
             plate_number=normalized,

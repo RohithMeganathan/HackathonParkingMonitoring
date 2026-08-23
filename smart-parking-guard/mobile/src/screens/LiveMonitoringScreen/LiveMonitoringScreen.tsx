@@ -16,6 +16,7 @@ import {
 import { CameraConnectionStatus } from '@types/camera';
 import { DetectionOverlay } from './DetectionOverlay';
 import { formatTime } from '@utils/dateUtils';
+import { formatPlateDisplay } from '@utils/plateUtils';
 import { resolveMediaUrl } from '@utils/mediaUrl';
 
 export const LiveMonitoringScreen: React.FC = () => {
@@ -198,7 +199,7 @@ export const LiveMonitoringScreen: React.FC = () => {
               </View>
               <View style={styles.field}>
                 <Text style={styles.fieldLabel}>License Plate</Text>
-                <Text style={styles.fieldValuePlate}>{detection!.plateNumber}</Text>
+                <Text style={styles.fieldValuePlate}>{formatPlateDisplay(detection!.plateNumber)}</Text>
               </View>
             </View>
 
