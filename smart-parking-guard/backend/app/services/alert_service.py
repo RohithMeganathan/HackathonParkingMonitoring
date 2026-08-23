@@ -62,7 +62,7 @@ class AlertService:
         alert = Alert(
             detection_id=detection.id,
             plate_number=detection.plate_number,
-            image_path=detection.image_path,
+            image_media_id=detection.image_media_id,
             alert_status="active",
             created_at=moment,
             last_seen_at=moment,
@@ -84,8 +84,8 @@ class AlertService:
         moment: datetime,
     ) -> Alert:
         alert.detection_id = detection.id
-        if detection.image_path:
-            alert.image_path = detection.image_path
+        if detection.image_media_id is not None:
+            alert.image_media_id = detection.image_media_id
         alert.last_seen_at = moment
         alert.sighting_count = int(alert.sighting_count or 1) + 1
         updated = self.repo.update(alert)
@@ -128,8 +128,8 @@ class AlertService:
             keeper_seen = keeper.last_seen_at or keeper.created_at
             if newest_seen and (keeper_seen is None or as_utc(newest_seen) > as_utc(keeper_seen)):
                 keeper.last_seen_at = newest_seen
-            if newest.image_path:
-                keeper.image_path = newest.image_path
+            if newest.image_media_id is not None:
+                keeper.image_media_id = newest.image_media_id
             keeper.detection_id = newest.detection_id
             extra_sightings = sum(int(row.sighting_count or 1) for row in extras)
             keeper.sighting_count = int(keeper.sighting_count or 1) + extra_sightings

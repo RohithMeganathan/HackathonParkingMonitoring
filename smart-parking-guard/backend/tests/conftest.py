@@ -11,6 +11,7 @@ from sqlalchemy.pool import StaticPool
 
 # Ensure test env is set before app imports settings.
 os.environ.setdefault("APP_ENV", "test")
+# In-memory DB for isolated unit tests only (not used in production).
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 os.environ.setdefault("JWT_SECRET", "test-secret-not-for-production")
 os.environ["ADMIN_EMAIL"] = "admin@smartparking.guard"
@@ -26,6 +27,7 @@ from app.database.base import Base
 from app.database.session import get_db
 from app.main import app
 from app import models  # noqa: F401  — register ORM metadata for create_all
+from app.services.user_service import UserService
 
 get_settings.cache_clear()
 get_runtime_settings().reset_from_env()
@@ -43,6 +45,7 @@ def db_session() -> Generator[Session, None, None]:
     Base.metadata.create_all(bind=engine)
 
     session = TestingSessionLocal()
+    UserService(session).seed_default_admin()
     try:
         yield session
     finally:

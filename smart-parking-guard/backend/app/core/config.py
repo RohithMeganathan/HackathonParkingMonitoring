@@ -25,7 +25,10 @@ class Settings(BaseSettings):
     api_prefix: str = Field(default="/api", alias="API_PREFIX")
 
     database_url: str = Field(
-        default="sqlite:///./smart_parking_guard.db",
+        default=(
+            "mssql+pyodbc://sa:YOUR_PASSWORD@localhost/smart_parking_guard"
+            "?driver=ODBC+Driver+17+for+SQL+Server&Encrypt=yes&TrustServerCertificate=yes"
+        ),
         alias="DATABASE_URL",
     )
 
@@ -59,22 +62,11 @@ class Settings(BaseSettings):
         alias="LICENSE_PLATE_CONFIDENCE_THRESHOLD",
     )
 
-    demo_images_dir: str = Field(default="../demo/images", alias="DEMO_IMAGES_DIR")
-    demo_videos_dir: str = Field(default="../demo/videos", alias="DEMO_VIDEOS_DIR")
-    evidence_storage_dir: str = Field(
-        default="../storage/evidence",
-        alias="EVIDENCE_STORAGE_DIR",
-    )
-
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 
     live_monitoring_enabled: bool = Field(default=True, alias="LIVE_MONITORING_ENABLED")
     live_monitoring_always: bool = Field(default=False, alias="LIVE_MONITORING_ALWAYS")
     live_interval_seconds: float = Field(default=3.0, alias="LIVE_INTERVAL_SECONDS")
-
-    @property
-    def is_sqlite(self) -> bool:
-        return self.database_url.startswith("sqlite")
 
     @property
     def is_mssql(self) -> bool:

@@ -1,37 +1,33 @@
 """AI vehicle detection API tests (mocked detector for speed)."""
 
+from pathlib import Path
+
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from app.ai.manager import vehicle_detector_manager
 from app.ai.types import VehicleDetection
 from app.camera.demo_camera import DemoCameraService
 from app.camera.manager import camera_manager
+from tests.helpers import seed_demo_camera_media
 
 
 @pytest.fixture()
-def ai_client(client: TestClient, tmp_path, monkeypatch) -> TestClient:
-    images = tmp_path / "images"
-    videos = tmp_path / "videos"
-    images.mkdir()
-    videos.mkdir()
-    frame = np.zeros((120, 160, 3), dtype=np.uint8)
-    frame[:] = (30, 30, 30)
-    import cv2
+def ai_client(client: TestClient, db_session: Session) -> TestClient:
+    seed_demo_camera_media(db_session)
 
-    cv2.imwrite(str(images / "frame.jpg"), frame)
-
-    camera = DemoCameraService(str(images), str(videos))
+    camera = DemoCameraService(db=db_session)
     camera.connect()
     camera_manager._camera = camera
     camera_manager._init_error = None
 
     mock_detector = MagicMock()
     mock_detector.is_ready = True
-    mock_detector.model_path = tmp_path / "yolo11n.pt"
+    mock_detector.model_path = Path("yolo11n.pt")
     mock_detector.confidence_threshold = 0.45
     mock_detector.load_error = None
     mock_detector.detect.return_value = [

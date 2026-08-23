@@ -4,9 +4,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
 from app import __version__
+from app.api.evidence_media import router as evidence_media_router
 from app.api.health import router as health_router
 from app.api.router import api_router
 from app.ai.manager import (
@@ -18,7 +18,6 @@ from app.camera.manager import camera_manager
 from app.core.config import get_settings
 from app.core.logging import get_logger, setup_logging
 from app.database.session import init_db
-from app.utils.paths import resolve_project_path
 
 setup_logging()
 logger = get_logger(__name__)
@@ -80,15 +79,7 @@ app.add_middleware(
 # Root health for probes; versioned API under configured prefix.
 app.include_router(health_router)
 app.include_router(api_router, prefix=settings.api_prefix)
-
-# Serve evidence JPEGs for mobile Image components.
-_evidence_root = resolve_project_path(settings.evidence_storage_dir)
-_evidence_root.mkdir(parents=True, exist_ok=True)
-app.mount(
-    f"{settings.api_prefix.rstrip('/')}/evidence/media",
-    StaticFiles(directory=str(_evidence_root)),
-    name="evidence_media",
-)
+app.include_router(evidence_media_router, prefix=settings.api_prefix)
 
 # WebSocket live feed (mobile expects /ws/live, not under /api).
 from app.websocket.live import router as ws_router  # noqa: E402

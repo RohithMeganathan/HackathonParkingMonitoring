@@ -14,7 +14,7 @@ import { Platform } from 'react-native';
 
 const androidHost = '10.0.2.2';
 const defaultHost = Platform.OS === 'android' ? androidHost : 'localhost';
-const defaultPort = '8011';
+const defaultPort = '8080';
 
 const required = (key: string, fallback: string): string => {
   const value = Config[key];

@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-import cv2
 import numpy as np
 from sqlalchemy.orm import Session
 
@@ -27,8 +26,6 @@ from app.websocket.hub import (
 )
 
 logger = get_logger(__name__)
-
-LIVE_FRAME_RELATIVE = "live/latest_frame.jpg"
 
 
 @dataclass(slots=True)
@@ -54,7 +51,7 @@ class LiveMonitoringService:
         self.zones = ParkingZoneService(db)
         self.ocr = OCRApplicationService()
         self.pipeline = UnauthorizedPipelineService(db)
-        self.evidence = EvidenceService()
+        self.evidence = EvidenceService(db)
 
     def process_latest_frame(self) -> LiveProcessResult:
         frame = self._latest_frame()
@@ -209,16 +206,8 @@ class LiveMonitoringService:
             return []
 
     def _save_live_frame(self, frame: np.ndarray) -> str:
-        """Overwrite a stable live snapshot path for the mobile Image view."""
-        path = self.evidence.storage_root / LIVE_FRAME_RELATIVE
-        path.parent.mkdir(parents=True, exist_ok=True)
-        ok = cv2.imwrite(str(path), frame)
-        if not ok:
-            logger.error("Failed to write live frame %s", path)
-            return LIVE_FRAME_RELATIVE
-        # Cache-buster so React Native Image reloads.
-        stamp = int(datetime.now(timezone.utc).timestamp())
-        return f"{LIVE_FRAME_RELATIVE}?t={stamp}"
+        """Upload a stable live snapshot blob for the mobile Image view."""
+        return self.evidence.save_live_frame(frame)
 
     def _latest_frame(self) -> np.ndarray | None:
         camera = camera_manager.camera

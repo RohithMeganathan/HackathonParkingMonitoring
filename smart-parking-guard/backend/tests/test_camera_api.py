@@ -1,36 +1,31 @@
 """Camera API endpoint tests."""
 
-from pathlib import Path
-
-import cv2
-import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.camera.demo_camera import DemoCameraService
 from app.camera.manager import camera_manager
 from app.core.config import get_settings
 from app.database.session import get_db
 from app.main import app
+from tests.helpers import seed_demo_camera_media
 
 
 @pytest.fixture()
 def demo_camera_client(
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     db_session: Session,
 ) -> TestClient:
-    images = tmp_path / "images"
-    videos = tmp_path / "videos"
-    images.mkdir()
-    videos.mkdir()
-    frame = np.zeros((80, 100, 3), dtype=np.uint8)
-    frame[:] = (10, 10, 200)
-    cv2.imwrite(str(images / "cam.jpg"), frame)
+    seed_demo_camera_media(
+        db_session,
+        file_name="cam.jpg",
+        width=100,
+        height=80,
+        color=(10, 10, 200),
+    )
 
     monkeypatch.setenv("CAMERA_TYPE", "demo")
-    monkeypatch.setenv("DEMO_IMAGES_DIR", str(images))
-    monkeypatch.setenv("DEMO_VIDEOS_DIR", str(videos))
     get_settings.cache_clear()
 
     def override_get_db():
@@ -41,8 +36,10 @@ def demo_camera_client(
 
     app.dependency_overrides[get_db] = override_get_db
     with TestClient(app) as test_client:
-        # Ensure manager uses the monkeypatched demo dirs (lifespan already started).
-        camera_manager.start(get_settings())
+        camera = DemoCameraService(db=db_session)
+        camera.connect()
+        camera_manager._camera = camera
+        camera_manager._init_error = None
         yield test_client
     app.dependency_overrides.clear()
     camera_manager.stop()

@@ -14,8 +14,6 @@
 
 # Databases & local artifacts
 **/*.db
-storage/evidence/**
-!storage/evidence/.gitkeep
 
 # Models (large binaries — see models/README.md)
 models/*.pt

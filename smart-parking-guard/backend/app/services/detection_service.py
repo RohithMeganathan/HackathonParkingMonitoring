@@ -1,4 +1,4 @@
-"""Create detection records with filesystem evidence (no DB blobs)."""
+"""Create detection records with evidence stored in media_files."""
 
 from __future__ import annotations
 
@@ -10,18 +10,18 @@ from sqlalchemy.orm import Session
 from app.core.logging import get_logger
 from app.models.detection import Detection
 from app.repositories.detection_repository import DetectionRepository
-from app.services.evidence_service import EvidencePaths, EvidenceService
+from app.services.evidence_service import EvidenceMediaIds, EvidenceService
 from app.utils.plate import normalize_plate_number
 
 logger = get_logger(__name__)
 
 
 class DetectionService:
-    """Persist detections and associated evidence file paths."""
+    """Persist detections and associated evidence media IDs."""
 
     def __init__(self, db: Session) -> None:
         self.repo = DetectionRepository(db)
-        self.evidence = EvidenceService()
+        self.evidence = EvidenceService(db)
 
     def save_unauthorized_detection(
         self,
@@ -35,13 +35,11 @@ class DetectionService:
         zone_id: int | None = None,
         status: str = "unauthorized",
         when: datetime | None = None,
-    ) -> tuple[Detection, EvidencePaths]:
-        """
-        Save evidence files and create a Detection row with path references.
-        """
+    ) -> tuple[Detection, EvidenceMediaIds]:
+        """Save evidence to media_files and create a Detection row."""
         moment = when or datetime.now(timezone.utc)
         normalized = normalize_plate_number(plate_number) or "UNKNOWN"
-        paths = self.evidence.save_evidence(
+        media_ids = self.evidence.save_evidence(
             frame,
             plate_number=normalized,
             vehicle_bbox=vehicle_bbox,
@@ -52,22 +50,22 @@ class DetectionService:
             plate_number=normalized,
             vehicle_confidence=float(vehicle_confidence),
             ocr_confidence=float(ocr_confidence),
-            image_path=paths.relative_frame_path,
-            vehicle_image_path=paths.relative_vehicle_image_path,
-            plate_image_path=paths.relative_plate_image_path,
+            image_media_id=media_ids.frame_media_id,
+            vehicle_media_id=media_ids.vehicle_media_id,
+            plate_media_id=media_ids.plate_media_id,
             zone_id=zone_id,
             status=status,
             detection_time=moment,
         )
         created = self.repo.create(detection)
         logger.info(
-            "Detection stored id=%s plate=%s status=%s frame=%s",
+            "Detection stored id=%s plate=%s status=%s frame_media_id=%s",
             created.id,
             created.plate_number,
             created.status,
-            created.image_path,
+            created.image_media_id,
         )
-        return created, paths
+        return created, media_ids
 
     def get(self, detection_id: int) -> Detection | None:
         return self.repo.get_by_id(detection_id)

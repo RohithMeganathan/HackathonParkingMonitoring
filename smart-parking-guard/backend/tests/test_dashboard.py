@@ -25,6 +25,9 @@ def test_dashboard_summary_shape(client: TestClient) -> None:
     assert "latestDetection" in body
 
 
+from app.services.media_service import MediaService
+
+
 def test_dashboard_latest_detection_includes_owner(client: TestClient, db_session: Session) -> None:
     vehicle = client.post(
         "/api/vehicles",
@@ -38,11 +41,17 @@ def test_dashboard_latest_detection_includes_owner(client: TestClient, db_sessio
         },
     ).json()
 
+    frame_media = MediaService(db_session).save_image(
+        b"demo-frame",
+        category="evidence",
+        file_name="demo_frame.jpg",
+    )
+
     detection = Detection(
         plate_number=vehicle["plateNumber"],
         vehicle_confidence=0.91,
         ocr_confidence=0.88,
-        image_path="2026/08/12/demo_frame.jpg",
+        image_media_id=frame_media.id,
         status="authorized",
         detection_time=datetime.now(timezone.utc),
     )
@@ -126,7 +135,7 @@ def test_vehicle_history_from_detections(client: TestClient, db_session: Session
     assert "zone" in history[0]
 
 
-def test_evidence_media_mount(client: TestClient) -> None:
-    """Static mount is registered even when file is missing (404 from StaticFiles)."""
-    response = client.get("/api/evidence/media/missing/not-real.jpg")
+def test_evidence_media_proxy(client: TestClient) -> None:
+    """Media endpoint returns 404 when the media_files ID does not exist."""
+    response = client.get("/api/evidence/media/999999")
     assert response.status_code == 404

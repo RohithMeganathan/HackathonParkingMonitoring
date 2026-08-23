@@ -145,5 +145,5 @@ def process_unauthorized(
         message=result.message,
         detection_id=result.detection.id if result.detection else None,
         alert_id=result.alert.id if result.alert else None,
-        image_path=result.evidence.relative_frame_path if result.evidence else None,
+        image_path=str(result.evidence.frame_media_id) if result.evidence else None,
     )

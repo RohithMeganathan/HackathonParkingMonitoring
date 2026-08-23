@@ -22,7 +22,7 @@ FastAPI backend for camera-independent AI parking security.
 ## Phase 3 scope
 
 - Abstract `CameraService`
-- `DemoCameraService` (images/videos)
+- `DemoCameraService` (reads demo images/videos from `media_files` where category='demo')
 - `IPCameraService` (HTTP/RTSP)
 - Camera factory + manager
 - `GET /api/camera/status`, `POST /api/camera/test`
@@ -69,10 +69,10 @@ FastAPI backend for camera-independent AI parking security.
 
 ## Phase 9 scope
 
-- `EvidenceService` saves full frame / vehicle crop / plate crop
-- Paths under `storage/evidence/YYYY/MM/DD/` (no DB blobs)
-- Detection rows store path references (`vehicle_image_path` added)
+- `EvidenceService` saves full frame / vehicle crop / plate crop into `media_files` (SQL BLOB)
+- Detection rows store `image_media_id` / `vehicle_media_id` / `plate_media_id` foreign keys
 - `POST /api/evidence/capture`, `GET /api/detections`
+- `GET /api/evidence/media/{media_id}` streams JPEG bytes from `media_files`
 
 ## Phase 10 scope
 

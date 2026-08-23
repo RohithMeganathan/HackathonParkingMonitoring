@@ -11,11 +11,14 @@ def test_settings_load_defaults(monkeypatch) -> None:
     settings = Settings(
         _env_file=None,  # type: ignore[call-arg]
         JWT_SECRET="unit-test-secret",
-        DATABASE_URL="sqlite:///./unit.db",
+        DATABASE_URL=(
+            "mssql+pyodbc://sa:test@localhost/smart_parking_guard"
+            "?driver=ODBC+Driver+17+for+SQL+Server&Encrypt=yes&TrustServerCertificate=yes"
+        ),
     )
 
     assert settings.app_name == "Smart Parking Guard"
-    assert settings.is_sqlite is True
+    assert settings.is_mssql is True
     assert settings.jwt_secret == "unit-test-secret"
     assert settings.camera_type == "demo"
 

@@ -1,13 +1,10 @@
-"""Build public URLs for evidence files served under /api/evidence/media."""
+"""Build public URLs for media_files served via /api/evidence/media."""
 
 from __future__ import annotations
-
-from pathlib import Path
 
 from fastapi import Request
 
 from app.core.config import get_settings
-from app.services.evidence_service import EvidenceService
 
 
 def public_api_base(request: Request) -> str:
@@ -18,26 +15,24 @@ def public_api_base(request: Request) -> str:
     return f"{root}{prefix}"
 
 
-def evidence_media_url(request: Request | None, stored_path: str | None) -> str | None:
+def evidence_media_url(request: Request | None, media_ref: str | int | None) -> str | None:
     """
-    Convert a DB-stored evidence path into a fetchable URL.
+    Convert a media_files ID into a fetchable URL.
 
-    Example: 2026/08/12/frame.jpg → http://host/api/evidence/media/2026/08/12/frame.jpg
+    Example: 42 → http://host/api/evidence/media/42
     """
-    if not stored_path or request is None:
+    if media_ref is None or request is None:
         return None
 
-    evidence = EvidenceService()
-    path = Path(stored_path)
-    if path.is_absolute():
-        try:
-            relative = path.resolve().relative_to(evidence.storage_root.resolve())
-        except ValueError:
-            return None
-    else:
-        relative = Path(stored_path.replace("\\", "/"))
+    if isinstance(media_ref, str) and media_ref.lower().startswith(("http://", "https://")):
+        return media_ref
 
-    posix = relative.as_posix().lstrip("/")
-    if not posix or ".." in posix.split("/"):
+    token = str(media_ref).split("?", 1)[0].strip()
+    if not token.isdigit():
         return None
-    return f"{public_api_base(request)}/evidence/media/{posix}"
+
+    url = f"{public_api_base(request)}/evidence/media/{token}"
+    query = str(media_ref).split("?", 1)
+    if len(query) == 2 and query[1]:
+        return f"{url}?{query[1]}"
+    return url

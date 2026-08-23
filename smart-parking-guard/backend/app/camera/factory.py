@@ -18,12 +18,8 @@ def create_camera_service(settings: Settings) -> CameraService:
     camera_type = (settings.camera_type or "demo").strip().lower()
 
     if camera_type == "demo":
-        logger.info("Creating DemoCameraService")
-        return DemoCameraService(
-            images_dir=settings.demo_images_dir,
-            videos_dir=settings.demo_videos_dir,
-            name="Demo Camera",
-        )
+        logger.info("Creating DemoCameraService (media_files-backed)")
+        return DemoCameraService(name="Demo Camera")
 
     if camera_type in {"http", "rtsp", "ip"}:
         logger.info("Creating IPCameraService type=%s", camera_type)

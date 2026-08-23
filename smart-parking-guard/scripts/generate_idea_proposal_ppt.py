@@ -341,7 +341,7 @@ def build():
     layers = [
         ("Cameras", ["Demo / HTTP / RTSP", "Existing IP cameras"]),
         ("AI Backend", ["FastAPI + YOLO", "Plate model + EasyOCR", "Zones + auth + evidence"]),
-        ("Data", ["SQLite / Postgres", "Evidence file store", "Alert cooldown state"]),
+        ("Data", ["SQL Server", "media_files BLOB table", "Alert cooldown state"]),
         ("Realtime", ["WebSocket /ws/live", "Multi-client broadcast"]),
         ("Mobile App", ["React Native CLI", "Dashboard / Live / Alerts", "Vehicles + Settings"]),
     ]

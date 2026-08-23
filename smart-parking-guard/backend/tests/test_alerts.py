@@ -2,8 +2,6 @@
 
 from datetime import datetime, timedelta, timezone
 
-import cv2
-import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -15,27 +13,18 @@ from app.models.detection import Detection
 from app.repositories.alert_repository import AlertRepository
 from app.services.alert_service import AlertService
 from app.services.cooldown_service import CooldownService
+from tests.helpers import seed_demo_camera_media
 
 
 @pytest.fixture()
-def alert_client(client: TestClient, tmp_path, monkeypatch) -> TestClient:
-    images = tmp_path / "images"
-    videos = tmp_path / "videos"
-    evidence = tmp_path / "evidence"
-    images.mkdir()
-    videos.mkdir()
-    evidence.mkdir()
-    frame = np.zeros((120, 160, 3), dtype=np.uint8)
-    frame[:] = (30, 30, 30)
-    cv2.imwrite(str(images / "f.jpg"), frame)
-
-    monkeypatch.setenv("EVIDENCE_STORAGE_DIR", str(evidence))
+def alert_client(client: TestClient, db_session: Session, monkeypatch) -> TestClient:
+    seed_demo_camera_media(db_session)
     monkeypatch.setenv("DETECTION_COOLDOWN_SECONDS", "60")
     from app.core.config import get_settings
 
     get_settings.cache_clear()
 
-    camera = DemoCameraService(str(images), str(videos))
+    camera = DemoCameraService(db=db_session)
     camera.connect()
     camera_manager._camera = camera
     camera_manager._init_error = None
@@ -52,7 +41,6 @@ def test_cooldown_blocks_second_alert(db_session: Session) -> None:
         plate_number="TN01AB1234",
         vehicle_confidence=0.9,
         ocr_confidence=0.8,
-        image_path="a.jpg",
         status="unauthorized",
         detection_time=now,
     )
@@ -68,7 +56,6 @@ def test_cooldown_blocks_second_alert(db_session: Session) -> None:
         plate_number="TN01AB1234",
         vehicle_confidence=0.91,
         ocr_confidence=0.82,
-        image_path="b.jpg",
         status="unauthorized",
         detection_time=now + timedelta(seconds=5),
     )
@@ -93,7 +80,6 @@ def test_cooldown_service_direct(db_session: Session) -> None:
     alert = Alert(
         detection_id=1,
         plate_number="AA11BB1111",
-        image_path="x.jpg",
         alert_status="resolved",
         created_at=now,
         resolved_at=now,
@@ -175,7 +161,6 @@ def test_same_vehicle_still_present_does_not_create_new_alert(db_session: Sessio
         plate_number="TNOIAB1234",
         vehicle_confidence=0.9,
         ocr_confidence=0.67,
-        image_path="a.jpg",
         status="unauthorized",
         detection_time=now,
     )
@@ -191,7 +176,6 @@ def test_same_vehicle_still_present_does_not_create_new_alert(db_session: Sessio
             plate_number="TNOIAB1234",
             vehicle_confidence=0.9,
             ocr_confidence=0.67,
-            image_path=f"m{minutes}.jpg",
             status="unauthorized",
             detection_time=later,
         )
@@ -222,7 +206,6 @@ def test_new_alert_only_after_resolve_and_cooldown(db_session: Session) -> None:
         plate_number="KA05MG7788",
         vehicle_confidence=0.9,
         ocr_confidence=0.8,
-        image_path="a.jpg",
         status="unauthorized",
         detection_time=now,
     )
@@ -237,7 +220,6 @@ def test_new_alert_only_after_resolve_and_cooldown(db_session: Session) -> None:
         plate_number="KA05MG7788",
         vehicle_confidence=0.9,
         ocr_confidence=0.8,
-        image_path="b.jpg",
         status="unauthorized",
         detection_time=now + timedelta(seconds=10),
     )
@@ -257,7 +239,6 @@ def test_new_alert_only_after_resolve_and_cooldown(db_session: Session) -> None:
         plate_number="KA05MG7788",
         vehicle_confidence=0.9,
         ocr_confidence=0.8,
-        image_path="c.jpg",
         status="unauthorized",
         detection_time=now + timedelta(seconds=90),
     )
@@ -282,7 +263,6 @@ def test_collapse_duplicate_open_alerts_for_same_plate(db_session: Session) -> N
             plate_number="TNOIAB1234",
             vehicle_confidence=0.9,
             ocr_confidence=0.67,
-            image_path=f"{offset}.jpg",
             status="unauthorized",
             detection_time=now + timedelta(minutes=offset),
         )
@@ -292,7 +272,6 @@ def test_collapse_duplicate_open_alerts_for_same_plate(db_session: Session) -> N
             Alert(
                 detection_id=det.id,
                 plate_number="TNOIAB1234",
-                image_path=f"{offset}.jpg",
                 alert_status="active",
                 created_at=now + timedelta(minutes=offset),
                 last_seen_at=now + timedelta(minutes=offset),

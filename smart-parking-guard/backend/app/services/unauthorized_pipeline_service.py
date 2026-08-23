@@ -14,7 +14,7 @@ from app.models.detection import Detection
 from app.services.alert_service import AlertService
 from app.services.authorization_service import AuthorizationService
 from app.services.detection_service import DetectionService
-from app.services.evidence_service import EvidencePaths
+from app.services.evidence_service import EvidenceMediaIds
 from app.utils.plate import normalize_plate_number
 from app.websocket.hub import build_alert_updated_event, build_vehicle_event, live_hub
 
@@ -29,7 +29,7 @@ class UnauthorizedProcessResult:
     alert: Alert | None
     alert_created: bool
     cooldown_remaining_seconds: float
-    evidence: EvidencePaths | None
+    evidence: EvidenceMediaIds | None
     message: str
 
 

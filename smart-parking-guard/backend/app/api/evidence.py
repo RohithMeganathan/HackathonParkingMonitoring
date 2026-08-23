@@ -48,12 +48,11 @@ def capture_evidence(
     """
     Capture evidence from the latest camera frame and store a Detection row.
 
-    Saves full frame + optional vehicle/plate crops under storage/evidence/YYYY/MM/DD/.
-    Image binaries are not stored in the database.
+    Saves full frame + optional vehicle/plate crops into media_files (SQL BLOB).
     """
     frame = _latest_frame()
     service = DetectionService(db)
-    detection, paths = service.save_unauthorized_detection(
+    detection, media_ids = service.save_unauthorized_detection(
         frame,
         plate_number=payload.plate_number,
         vehicle_confidence=payload.vehicle_confidence,
@@ -65,10 +64,10 @@ def capture_evidence(
     )
     return EvidenceCaptureResponse(
         detection=DetectionResponse.model_validate(detection),
-        evidence_directory=paths.directory,
-        frame_path=paths.relative_frame_path,
-        vehicle_image_path=paths.relative_vehicle_image_path,
-        plate_image_path=paths.relative_plate_image_path,
+        evidence_directory="media_files",
+        frame_path=str(media_ids.frame_media_id),
+        vehicle_image_path=str(media_ids.vehicle_media_id) if media_ids.vehicle_media_id else None,
+        plate_image_path=str(media_ids.plate_media_id) if media_ids.plate_media_id else None,
     )
 
 

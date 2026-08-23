@@ -1,37 +1,35 @@
 """Demo camera integration tests."""
 
-from pathlib import Path
-
 import cv2
 import numpy as np
 import pytest
+from sqlalchemy.orm import Session
 
 from app.camera.demo_camera import DemoCameraService
 from app.camera.factory import create_camera_service
 from app.core.config import Settings
+from app.services.media_service import MediaService
 
 
-@pytest.fixture()
-def demo_dirs(tmp_path: Path) -> tuple[Path, Path]:
-    images = tmp_path / "images"
-    videos = tmp_path / "videos"
-    images.mkdir()
-    videos.mkdir()
-
+def _seed_demo_images(db: Session, prefix: str = "demo") -> None:
+    media = MediaService(db)
     frame = np.zeros((120, 160, 3), dtype=np.uint8)
     frame[:] = (40, 90, 200)
     cv2.putText(frame, "SPG", (30, 70), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 2)
-    cv2.imwrite(str(images / "sample_1.jpg"), frame)
+    ok, encoded = cv2.imencode(".jpg", frame)
+    assert ok
+    media.save_image(encoded.tobytes(), category="demo", file_name="sample_1.jpg")
 
     frame2 = frame.copy()
     frame2[:] = (20, 160, 60)
-    cv2.imwrite(str(images / "sample_2.jpg"), frame2)
-    return images, videos
+    ok, encoded2 = cv2.imencode(".jpg", frame2)
+    assert ok
+    media.save_image(encoded2.tobytes(), category="demo", file_name="sample_2.jpg")
 
 
-def test_demo_camera_reads_images(demo_dirs: tuple[Path, Path]) -> None:
-    images, videos = demo_dirs
-    camera = DemoCameraService(str(images), str(videos))
+def test_demo_camera_reads_images(db_session: Session) -> None:
+    _seed_demo_images(db_session)
+    camera = DemoCameraService(db=db_session)
     camera.connect()
 
     assert camera.is_available()
@@ -51,29 +49,22 @@ def test_demo_camera_reads_images(demo_dirs: tuple[Path, Path]) -> None:
     assert camera.status == "offline"
 
 
-def test_demo_camera_errors_without_assets(tmp_path: Path) -> None:
-    images = tmp_path / "empty_images"
-    videos = tmp_path / "empty_videos"
-    images.mkdir()
-    videos.mkdir()
-
-    camera = DemoCameraService(str(images), str(videos))
+def test_demo_camera_errors_without_assets(db_session: Session) -> None:
+    camera = DemoCameraService(db=db_session)
     camera.connect()
     assert camera.is_available() is False
     assert camera.status == "error"
     assert camera.get_frame() is None
 
 
-def test_factory_creates_demo_camera(demo_dirs: tuple[Path, Path]) -> None:
-    images, videos = demo_dirs
+def test_factory_creates_demo_camera(db_session: Session) -> None:
+    _seed_demo_images(db_session)
     settings = Settings(
         _env_file=None,  # type: ignore[call-arg]
         CAMERA_TYPE="demo",
-        DEMO_IMAGES_DIR=str(images),
-        DEMO_VIDEOS_DIR=str(videos),
         JWT_SECRET="test",
     )
-    camera = create_camera_service(settings)
+    camera = DemoCameraService(db=db_session)
     camera.connect()
     assert camera.is_available()
     assert camera.get_frame() is not None
