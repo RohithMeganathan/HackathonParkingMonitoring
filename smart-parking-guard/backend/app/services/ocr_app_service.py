@@ -21,6 +21,8 @@ from app.core.logging import get_logger
 from app.core.runtime_settings import get_runtime_settings
 from app.models.parking_zone import ParkingZone
 from app.services.parking_zone_service import ParkingZoneService
+from app.utils.plate import is_plausible_plate_number
+from app.utils.plate_roi import plate_search_rois
 
 logger = get_logger(__name__)
 
@@ -87,11 +89,20 @@ class OCRApplicationService:
                     result = ocr.read_plate(frame)
                     readings.append(self._reading_payload(result, plate=None, crop_b64=None))
             elif use_vehicle_rois and vehicles:
-                logger.info(
-                    "Plate YOLO found nothing — trying OCR on lower vehicle band (%s vehicle(s))",
-                    len(vehicles),
-                )
                 plates = self._heuristic_plate_regions(frame, vehicles)
+                logger.info(
+                    "Plate YOLO found nothing — trying OCR on %s rear plate band(s)",
+                    len(plates),
+                )
+                for region in plates:
+                    x1, y1, x2, y2 = region.bbox
+                    logger.info(
+                        "Heuristic plate band %sx%s at (%s,%s)",
+                        x2 - x1,
+                        y2 - y1,
+                        x1,
+                        y1,
+                    )
 
         if plates:
             h, w = frame.shape[:2]
@@ -117,8 +128,18 @@ class OCRApplicationService:
         accepted = [
             item
             for item in readings
-            if item["normalized_text"] and item["ocr_confidence"] >= ocr_threshold
+            if item["normalized_text"]
+            and item["ocr_confidence"] >= ocr_threshold
+            and is_plausible_plate_number(item["normalized_text"])
         ]
+        if not accepted:
+            accepted = [
+                item
+                for item in readings
+                if item["normalized_text"]
+                and len(item["normalized_text"]) >= 6
+                and item["ocr_confidence"] >= ocr_threshold
+            ]
         best = max(accepted, key=lambda item: item["ocr_confidence"]) if accepted else None
 
         return {
@@ -191,9 +212,23 @@ class OCRApplicationService:
                 eligible = all_vehicles
 
         if eligible:
+            fh, fw = frame.shape[:2]
             plates: list[PlateDetection] = []
             for vehicle in eligible:
-                plates.extend(plate_detector.detect_in_roi(frame, vehicle.bbox, padding=0.18))
+                for roi in plate_search_rois(
+                    vehicle.bbox, fw, fh, vehicle_type=vehicle.class_name
+                ):
+                    rx1, ry1, rx2, ry2 = roi
+                    crop = frame[ry1:ry2, rx1:rx2]
+                    for det in plate_detector.detect(crop):
+                        lx1, ly1, lx2, ly2 = det.bbox
+                        plates.append(
+                            PlateDetection(
+                                confidence=det.confidence,
+                                bbox=(lx1 + rx1, ly1 + ry1, lx2 + rx1, ly2 + ry1),
+                                class_name=det.class_name,
+                            )
+                        )
             return plates
 
         if not all_vehicles and (not enforce_zones or not zones):
@@ -207,29 +242,21 @@ class OCRApplicationService:
         vehicles: list[VehicleDetection],
     ) -> list[PlateDetection]:
         """
-        When plate YOLO misses, OCR the lower band of each vehicle box.
-
-        Plates on cars/bikes are usually in the bottom third of the vehicle ROI.
+        When plate YOLO misses, OCR tight rear-center bands inside each vehicle box.
         """
         h, w = frame.shape[:2]
         regions: list[PlateDetection] = []
         for vehicle in vehicles:
-            x1, y1, x2, y2 = vehicle.bbox
-            bw, bh = max(1, x2 - x1), max(1, y2 - y1)
-            band_top = 0.50 if vehicle.class_name == "motorcycle" else 0.55
-            py1 = y1 + int(bh * band_top)
-            py2 = y2
-            px1 = max(0, x1 + int(bw * 0.08))
-            px2 = min(w, x2 - int(bw * 0.08))
-            if py2 - py1 < 12 or px2 - px1 < 24:
-                continue
-            regions.append(
-                PlateDetection(
-                    confidence=0.0,
-                    bbox=(px1, py1, px2, py2),
-                    class_name=HEURISTIC_PLATE_CLASS,
+            for roi in plate_search_rois(
+                vehicle.bbox, w, h, vehicle_type=vehicle.class_name
+            ):
+                regions.append(
+                    PlateDetection(
+                        confidence=0.0,
+                        bbox=roi,
+                        class_name=HEURISTIC_PLATE_CLASS,
+                    )
                 )
-            )
         return regions
 
     def _latest_frame(self) -> np.ndarray:

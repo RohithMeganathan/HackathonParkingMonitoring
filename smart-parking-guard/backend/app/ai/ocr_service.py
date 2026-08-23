@@ -102,7 +102,7 @@ class OCRService:
         h, w = frame.shape[:2]
 
         # Upscale small crops — phone cameras often produce tiny plate ROIs.
-        min_width = 280
+        min_width = 400
         if w < min_width:
             scale = min_width / max(w, 1)
             frame = cv2.resize(
@@ -141,7 +141,12 @@ class OCRService:
 
         try:
             # detail=1 -> list of (bbox, text, confidence)
-            results = self._reader.readtext(processed, detail=1, paragraph=False)
+            results = self._reader.readtext(
+                processed,
+                detail=1,
+                paragraph=False,
+                allowlist="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+            )
         except Exception as exc:  # noqa: BLE001
             logger.exception("EasyOCR read failed")
             raise RuntimeError(f"OCR failure: {exc}") from exc

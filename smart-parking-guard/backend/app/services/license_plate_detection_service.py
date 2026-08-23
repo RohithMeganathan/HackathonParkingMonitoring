@@ -15,6 +15,7 @@ from app.camera.manager import camera_manager
 from app.core.logging import get_logger
 from app.models.parking_zone import ParkingZone
 from app.services.parking_zone_service import ParkingZoneService
+from app.utils.plate_roi import plate_search_rois
 
 logger = get_logger(__name__)
 
@@ -81,8 +82,22 @@ class LicensePlateDetectionService:
                 zone_membership = []
 
             if vehicles:
+                fh, fw = frame.shape[:2]
                 for vehicle in vehicles:
-                    plates.extend(plate_detector.detect_in_roi(frame, vehicle.bbox, padding=0.18))
+                    for roi in plate_search_rois(
+                        vehicle.bbox, fw, fh, vehicle_type=vehicle.class_name
+                    ):
+                        rx1, ry1, rx2, ry2 = roi
+                        crop = frame[ry1:ry2, rx1:rx2]
+                        for det in plate_detector.detect(crop):
+                            lx1, ly1, lx2, ly2 = det.bbox
+                            plates.append(
+                                PlateDetection(
+                                    confidence=det.confidence,
+                                    bbox=(lx1 + rx1, ly1 + ry1, lx2 + rx1, ly2 + ry1),
+                                    class_name=det.class_name,
+                                )
+                            )
             elif not all_vehicles:
                 # No vehicles at all — optional full-frame search only when zones not enforced
                 # or no zones configured.
