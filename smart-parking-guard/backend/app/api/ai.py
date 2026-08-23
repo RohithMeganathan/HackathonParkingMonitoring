@@ -61,9 +61,9 @@ def detect_plates(
         description="If true, detect vehicles first and search plates inside vehicle boxes",
     ),
     enforce_zones: bool = Query(
-        default=True,
+        default=False,
         alias="enforceZones",
-        description="If true, only process vehicles whose center is inside an active reserved zone",
+        description="Legacy flag — parking zones are not used; kept for API compatibility",
     ),
     db: Session = Depends(get_db),
 ) -> PlateDetectResponse:
@@ -92,7 +92,7 @@ def ocr_status() -> OCRStatus:
 @router.post("/ocr/read", response_model=OCRReadResponse)
 def ocr_read_latest(
     use_vehicle_rois: bool = Query(default=True, alias="useVehicleRois"),
-    enforce_zones: bool = Query(default=True, alias="enforceZones"),
+    enforce_zones: bool = Query(default=False, alias="enforceZones"),
     db: Session = Depends(get_db),
 ) -> OCRReadResponse:
     """

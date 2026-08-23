@@ -219,15 +219,6 @@ export const SettingsScreen: React.FC = () => {
             onPress={() => testCamera.mutate()}
             style={{ marginTop: spacing.md }}
           />
-
-          <Pressable
-            style={styles.linkRow}
-            onPress={() => navigation.navigate('ParkingZoneConfig')}
-          >
-            <Icon name="vector-polygon" size={16} color={colors.primaryText} />
-            <Text style={styles.linkText}>Configure Parking Zones</Text>
-            <Icon name="chevron-right" size={18} color={colors.textTertiary} style={{ marginLeft: 'auto' }} />
-          </Pressable>
         </View>
 
         <SectionHeader icon="brain" title="AI Settings" />

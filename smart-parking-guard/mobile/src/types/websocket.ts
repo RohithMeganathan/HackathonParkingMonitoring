@@ -5,6 +5,7 @@ export type WSEventType =
   | 'vehicle_detected'
   | 'authorized_vehicle'
   | 'unauthorized_vehicle'
+  | 'frame_update'
   | 'camera_status'
   | 'system_status'
   | 'alert_status_changed'
@@ -30,6 +31,7 @@ export interface WSVehicleEventPayload {
   imageUrl?: string;
   plateImageUrl?: string;
   alertId?: string;
+  authorized?: boolean;
   boundingBox?: {
     vehicle?: WSBoundingBox;
     plate?: WSBoundingBox;
@@ -37,6 +39,15 @@ export interface WSVehicleEventPayload {
   zonePolygon?: Array<{ x: number; y: number }>;
   frameWidth?: number;
   frameHeight?: number;
+}
+
+export interface WSFrameUpdatePayload {
+  event: 'frame_update';
+  imageUrl: string;
+  frameWidth: number;
+  frameHeight: number;
+  vehicleDetected: boolean;
+  timestamp: string;
 }
 
 export interface WSCameraStatusPayload {
@@ -73,6 +84,7 @@ export interface WSAlertUpdatedPayload {
 
 export type WSMessage =
   | WSVehicleEventPayload
+  | WSFrameUpdatePayload
   | WSCameraStatusPayload
   | WSSystemStatusPayload
   | WSAlertStatusPayload

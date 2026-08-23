@@ -1,274 +1,348 @@
 # Smart Parking Guard
 
-## Introduction
+Reuse existing Wi-Fi/IP cameras for parking security: detect vehicles, read plates, check the vehicle registry, and alert on unauthorized parking.
 
-Smart Parking Guard turns existing Wi-Fi/IP cameras into an intelligent, low-cost parking security system. Instead of buying dedicated parking hardware, organizations can reuse surveillance cameras they already own and add an AI pipeline that detects vehicles, reads license plates, checks authorization against a vehicle registry, and raises evidence-backed alerts when someone parks in a reserved zone without permission.
+There is **no separate web frontend**. The stack is:
 
-The project targets security teams and facility managers who need real-time visibility into reserved parking violations, repeat-offender tracking, and a mobile console for live monitoring and alert response.
+| Piece | Folder | What it is |
+|--------|--------|------------|
+| Backend | `backend/` | FastAPI API + AI pipeline (port **8080**) |
+| Database | SQL Server | Database name `smart_parking_guard` |
+| Mobile | `mobile/` | React Native app (Android / iOS) |
+| Models | `models/` | YOLO weights (not in Git) |
 
-### Key differentiators
+---
 
-- Camera independent (ESP32-CAM, HTTP, RTSP, Tapo, Hikvision, Dahua, Demo)
-- Reserved-zone intelligence
-- Automatic license plate recognition
-- Authorization verification
-- Evidence-based alerts
-- Repeat-offender detection
-- Real-time mobile monitoring
+## What you need installed
 
-## Project structure
+**Database**
 
-```
-smart-parking-guard/
-├── backend/              # FastAPI + AI pipeline
-├── mobile/               # React Native CLI app (TypeScript)
-└── models/               # YOLO / plate model files (not committed)
-```
+- Microsoft SQL Server
+- SQL Server Management Studio (SSMS)
+- ODBC Driver 17 **or** 18 for SQL Server
 
-Evidence images and demo camera assets are stored in the **`media_files` SQL table** as BLOBs — not on server disk and not in Azure.
+**Backend**
 
-## Software dependencies
+- Python 3.11
+- pip / venv
 
-| Component | Requirements |
-|-----------|--------------|
-| **Backend** | Python 3.11+ (3.11 recommended on Windows), pip, virtualenv |
-| **Backend (SQL Server)** | Microsoft SQL Server, ODBC Driver 17 or 18 for SQL Server |
-| **Backend (AI)** | PyTorch, Ultralytics YOLO, EasyOCR (installed via `requirements.txt`) |
-| **Mobile** | Node.js 18+, npm, JDK 17, Android SDK 34 (Android) or Xcode 15 (iOS) |
-| **Models** | `yolo11n.pt`, `license_plate.pt` in `models/` (see `models/README.md`) |
+**Mobile**
 
-## Getting Started
+- Node.js 18+
+- JDK 17
+- Android Studio + Android SDK (emulator or phone)
+- Xcode 15+ only if you build iOS
 
-### 1. Clone and prepare models
+**Redmi camera (IP Webcam)** — install on the phone, not on the PC
 
-```bash
-git clone <repository-url>
-cd smart-parking-guard
-```
+- Android app **IP Webcam** by Pavel Khlebovich (Play Store)
+- Phone and PC on the **same Wi-Fi**
+- No extra Windows install is required for the webcam (the backend already uses HTTP snapshots)
 
-Place AI model weights in `models/` (not committed to Git):
+**AI models** (place these files yourself)
 
 - `models/yolo11n.pt` — vehicle detection
-- `models/license_plate.pt` — license plate detection
+- `models/license_plate.pt` — plate detection
 
-See [models/README.md](models/README.md) for download instructions.
+Download steps: [models/README.md](models/README.md)
 
-### 2. Backend setup
+---
 
-```bash
-cd backend
+## 1. Database (SQL script)
 
-# Create virtual environment (Python 3.11 recommended on Windows)
+**Script file:** `smart-parking-guard/backend/schema_mssql.sql`
+
+**Do you need to run it?** Yes, once, on a new machine. It creates the database `smart_parking_guard` and the tables. You run it in **SSMS**, not in the terminal and not as a Python script.
+
+How to run it:
+
+1. Open **SQL Server Management Studio (SSMS)** and connect to your SQL Server.
+2. File → Open → File → select `backend/schema_mssql.sql`.
+3. Click **Execute** (or press F5).
+4. Refresh Object Explorer and confirm the database **`smart_parking_guard`** exists.
+
+Tables created: `users`, `media_files`, `vehicles`, `parking_zones`, `detections`, `alerts`.
+
+If you already ran this once and the database exists, **do not run it again** unless you are setting up a new SQL Server.
+
+**SQL login** (example: `sa`) goes only in `backend/.env` as `DATABASE_URL`, not in the mobile app. If the SQL password contains `@`, write it as `%40` in that URL.
+
+---
+
+## 2. Backend
+
+On **Windows** (PowerShell), from the `backend` folder. Do **not** type only `.venv` — that is a folder name, not a command.
+
+If `.venv` does not exist yet:
+
+```powershell
+cd D:\Hackton\HacktonCode\smart-parking-guard\backend
 py -3.11 -m venv .venv
-
-# Windows
-.venv\Scripts\activate
-
-# macOS/Linux
-# source .venv/bin/activate
-
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-```
-
-If OpenCV conflicts on Windows, install AI deps separately:
-
-```bash
-pip install torch==2.5.1 torchvision==0.20.1
-pip install ultralytics==8.3.57 --no-deps
-pip install matplotlib pillow requests scipy tqdm psutil py-cpuinfo pandas seaborn ultralytics-thop
-```
-
-Copy and edit environment file:
-
-```bash
-# Windows
 copy .env.example .env
-
-# macOS/Linux
-# cp .env.example .env
 ```
 
-### 3. Database and schema (SQL Server)
+If `.venv` already exists, only activate it:
 
-The backend uses **Microsoft SQL Server** only. Tables are auto-created on startup via SQLAlchemy (`init_db()`), or you can apply the schema manually in SSMS.
+```powershell
+cd D:\Hackton\HacktonCode\smart-parking-guard\backend
+.\.venv\Scripts\Activate.ps1
+```
 
-| Step | Action |
-|------|--------|
-| 1 | Open `backend/schema_mssql.sql` in SQL Server Management Studio (SSMS) and execute it |
-| 2 | Set `DATABASE_URL` in `backend/.env` (see below) |
+The prompt should show `(.venv)` at the start of the line. Then start the API with `uvicorn` (below).
 
-**Tables:** `users`, `media_files`, `vehicles`, `parking_zones`, `detections`, `alerts`
+If PowerShell blocks activation (`cannot be loaded because running scripts is disabled`), run once:
 
-The `users` table stores operator login credentials (hashed passwords). On first startup the backend seeds a default admin from `ADMIN_EMAIL` / `ADMIN_PASSWORD` when no users exist.
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
+```
 
-The `media_files` table stores images/videos as BLOB columns. Detections and alerts reference media by ID (`image_media_id`, etc.).
+Skip `source .venv/bin/activate` — that is Mac/Linux only.
 
-Set in `backend/.env`:
+If `backend/.venv` and `pip install` already succeeded, **do not** create the venv or reinstall Python packages again. If `mobile/node_modules` already exists, **do not** run `npm install` again. If `models/yolo11n.pt` and `models/license_plate.pt` are already there, **do not** download models again.
+
+### File: `backend/.env` — yes, you need this
+
+Git does not include `.env`. You must copy `.env.example` to `.env` (the `copy` command above) and then edit `backend/.env`. Without that file the backend will not know the SQL password, admin login, or model paths.
+
+Edit these first:
 
 ```env
+# SQL Server — replace YOUR_PASSWORD and YOUR_SERVER (host name or LAN IP)
 DATABASE_URL=mssql+pyodbc://sa:YOUR_PASSWORD@YOUR_SERVER/smart_parking_guard?driver=ODBC+Driver+17+for+SQL+Server&Encrypt=yes&TrustServerCertificate=yes
+
+# Mobile / API login (seeded only when the users table is empty)
+ADMIN_EMAIL=admin@smartparking.guard
+ADMIN_PASSWORD=admin123
+ADMIN_NAME=Security Admin
+
+JWT_SECRET=change-me-to-a-long-random-secret
+
+YOLO_MODEL_PATH=../models/yolo11n.pt
+LICENSE_PLATE_MODEL_PATH=../models/license_plate.pt
+
+# Camera — demo = images in the database. For a Redmi phone see "IP Webcam" below.
+CAMERA_TYPE=http
+CAMERA_URL=http://192.168.0.104:8080/video
+CAMERA_USERNAME=rohithm
+CAMERA_PASSWORD=Ammumega@1903
 ```
 
-Replace `YOUR_PASSWORD` and `YOUR_SERVER` with your local values. Use `ODBC+Driver+18+for+SQL+Server` if Driver 17 is not installed.
+Use `ODBC+Driver+18+for+SQL+Server` in the URL if Driver 17 is not installed.
 
-### 4. Backend environment variables
+Other useful keys (defaults are already in `.env.example`): `API_PREFIX=/api`, `LIVE_MONITORING_ENABLED=true`.
 
-Copy `backend/.env.example` to `backend/.env`. Key settings:
+### Redmi phone as camera (IP Webcam)
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `APP_NAME` | Application name | `Smart Parking Guard` |
-| `APP_ENV` | Environment | `development` |
-| `DEBUG` | Debug mode | `true` |
-| `API_PREFIX` | REST API prefix | `/api` |
-| `DATABASE_URL` | SQL Server connection string (pyodbc) | See `.env.example` |
-| `JWT_SECRET` | JWT signing secret | **Change before production** |
-| `JWT_EXPIRE_MINUTES` | Token lifetime | `1440` |
-| `ADMIN_EMAIL` | Default admin bootstrap email | `admin@smartparking.guard` |
-| `ADMIN_PASSWORD` | Default admin bootstrap password | `admin123` |
-| `CAMERA_TYPE` | Camera backend (`demo`, HTTP, RTSP, etc.) | `demo` |
-| `YOLO_MODEL_PATH` | Vehicle model path | `../models/yolo11n.pt` |
-| `LICENSE_PLATE_MODEL_PATH` | Plate model path | `../models/license_plate.pt` |
-| `LIVE_MONITORING_ENABLED` | Enable live AI loop | `true` |
+This is **not** `mobile/.env`. The parking camera is configured only in **`backend/.env`**.
 
-For demo mode (`CAMERA_TYPE=demo`), insert rows into `media_files` with `category='demo'` and `media_type='image'` or `'video'`.
+| What | Whose IP | File |
+|------|----------|------|
+| Phone camera stream | **Redmi** (example `192.168.0.104`) | `backend/.env` → `CAMERA_URL` |
+| Mobile app → API | **PC** (example `192.168.0.108`) | `mobile/.env` → `API_BASE_URL` / `WS_URL` |
 
-Full list: [backend/.env.example](backend/.env.example)
+**Install on the Redmi (once)**
 
-### 5. Mobile app setup
+1. Open **Google Play Store**.
+2. Install **IP Webcam** (developer: Pavel Khlebovich). Do not use Iriun / DroidCam unless you change the URL format.
+3. Grant **Camera** and **Notifications** when asked.
+4. Phone and PC must be on the **same Wi-Fi** (not phone mobile data).
+5. Open IP Webcam → **Settings**:
+   - Turn on **local broadcasting** / LAN only (no cloud required).
+   - **Login / password**: set username `rohithm` and password `Ammumega@1903` (must match `backend/.env`).
+   - Port can stay **8080** on the phone. That is the phone’s 8080, not the PC’s FastAPI 8080. Change the phone port only if something else on the phone already uses 8080.
+6. Tap **Start server**. Leave the app open. The screen shows an IPv4 address such as `http://192.168.0.104:8080`.
 
-```bash
-cd mobile
-npm install
+**Put this in `backend/.env` (already set on this machine):**
 
-# Windows
-copy .env.example .env
-
-# macOS/Linux
-# cp .env.example .env
+```env
+CAMERA_TYPE=http
+CAMERA_URL=http://192.168.0.104:8080/video
+CAMERA_USERNAME=rohithm
+CAMERA_PASSWORD=Ammumega@1903
 ```
 
-Edit `mobile/.env` to point at your backend:
+If the IP on the IP Webcam screen is different, change only the host in `CAMERA_URL`. The backend reads `/shot.jpg` from that host (IP Webcam Digest login). After editing `.env`, restart uvicorn.
 
-| Variable | Android emulator | iOS simulator | Physical device |
-|----------|------------------|---------------|-----------------|
-| `API_BASE_URL` | `http://10.0.2.2:8080/api` | `http://localhost:8080/api` | `http://192.168.0.104:8080/api` |
-| `WS_URL` | `ws://10.0.2.2:8080/ws/live` | `ws://localhost:8080/ws/live` | `ws://192.168.0.104:8080/ws/live` |
+If login fails with 401, the username/password in the IP Webcam app do not match `.env`. Set them again in the app, or turn login **off** in IP Webcam and leave `CAMERA_USERNAME` / `CAMERA_PASSWORD` empty.
 
-iOS only:
+| Setting | File | Name |
+|---------|------|------|
+| Camera type | `backend/.env` | `CAMERA_TYPE` = `http` |
+| Phone stream URL | `backend/.env` | `CAMERA_URL` |
+| IP Webcam username | `backend/.env` | `CAMERA_USERNAME` = `rohithm` |
+| IP Webcam password | `backend/.env` | `CAMERA_PASSWORD` = `Ammumega@1903` |
+| SQL Server password | `backend/.env` | inside `DATABASE_URL` |
+| App login (admin) | `backend/.env` | `ADMIN_EMAIL` / `ADMIN_PASSWORD` |
+| Phone/emulator → API | `mobile/.env` | `API_BASE_URL` and `WS_URL` (**PC IP**, not Redmi IP) |
 
-```bash
-cd ios && pod install && cd ..
+To go back to demo mode, set `CAMERA_TYPE=demo` and leave the camera URL empty.
+
+### Detection settings (vehicle + plate)
+
+These live in **`backend/.env`** and can also be changed in the mobile app **Settings** screen (saved at runtime — restart the backend after editing `.env`).
+
+| Setting | Env variable | Recommended | What it does |
+|---------|--------------|-------------|--------------|
+| Vehicle confidence | `VEHICLE_CONFIDENCE_THRESHOLD` | **0.40** | Accepted vehicle score after YOLO runs (inference uses a lower internal `conf=0.20` for phone/webcam recall). Raise to ~0.50 if you get keyboard false positives. |
+| OCR confidence | `OCR_CONFIDENCE_THRESHOLD` | **0.50** | Plate text must be read clearly before accepting. |
+| Plate detector | `LICENSE_PLATE_CONFIDENCE_THRESHOLD` | **0.20** | Plate YOLO inside the vehicle box (inference uses internal `conf=0.15`). |
+| Scan interval | `LIVE_INTERVAL_SECONDS` | **5** | Seconds between AI scans (gives YOLO+OCR time to finish). |
+| Alert cooldown | `DETECTION_COOLDOWN_SECONDS` | **60** | Do not create duplicate alerts for the same plate within 60s. |
+
+```env
+VEHICLE_CONFIDENCE_THRESHOLD=0.40
+OCR_CONFIDENCE_THRESHOLD=0.50
+LICENSE_PLATE_CONFIDENCE_THRESHOLD=0.30
+LIVE_INTERVAL_SECONDS=5
 ```
 
-## Build and Test
+**IP Webcam tips for better plate reads:**
 
-### Run the backend
+1. In IP Webcam → **Video preferences** → set resolution **1280×720** or higher.
+2. Mount the phone so the **full vehicle and plate** are visible (not keyboard/desk).
+3. Use good lighting — avoid pointing at a bright screen.
+4. Keep the phone plugged in and IP Webcam **Start server** running.
+5. Point the camera at a **real vehicle** with the plate clearly visible — good lighting helps.
 
-From `backend/` with the virtual environment activated:
+**How detection works:**
+
+1. YOLO finds a **vehicle** anywhere in the camera frame (confidence ≥ threshold).
+2. Plate YOLO searches **inside the vehicle box only**.
+3. EasyOCR reads the plate crop (upscaled for phone cameras).
+4. The same plate must appear on **2 consecutive scans** before an alert is created.
+5. Plate must match Indian format (e.g. `TN01AB1234`).
+
+### Admin login (mobile app)
+
+This is the **app** login, not the IP Webcam login.
+
+| Field | Value in `backend/.env` (this project) |
+|--------|----------------------------------------|
+| Email | `rohithm@gmail.com` |
+| Password | `Ammumega@1903` |
+
+Do **not** use `admin@smartparking.guard` / `admin123` unless you change `ADMIN_EMAIL` / `ADMIN_PASSWORD` and the `users` table is empty.
+
+**Important:** these values are written into the `users` table **only when the table is empty**. Editing `.env` afterwards changes nothing, because the backend skips seeding as soon as one user exists.
+
+If login fails with *Invalid email or password*, the row in SQL does not match `.env`. Reset it in SSMS, then restart the backend so it seeds again:
+
+```sql
+USE smart_parking_guard;
+DELETE FROM dbo.users;
+```
+
+Nothing references `users` by foreign key, so deleting the row is safe. To check what is actually stored:
+
+```sql
+SELECT id, email, name, is_active FROM dbo.users;
+```
+
+### Start the API
+
+From `backend/` run  .\.venv\Scripts\Activate.ps1
 
 ```bash
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8080
 ```
 
-Listen on all interfaces so phones on Wi‑Fi can reach `http://192.168.0.104:8080`. API docs: http://127.0.0.1:8080/docs
+`--host 0.0.0.0` is required so a phone on Wi-Fi can reach your PC.
 
-Health check:
+- Health: http://127.0.0.1:8080/health
+- Swagger: http://127.0.0.1:8080/docs
+
+---
+
+## 3. Mobile app
 
 ```bash
-curl http://127.0.0.1:8080/health
+cd mobile
+npm install
+copy .env.example .env
 ```
 
-Demo login (mobile app): `rohithm@smartparking.guard` / your `ADMIN_PASSWORD` from `.env`
+### File: `mobile/.env`
 
-### Run the mobile app (React Native)
+Only two variables. They must point at **this PC’s IP** and backend port **8080**.
 
-Terminal 1 — keep the backend running (see above).
+| Device | `API_BASE_URL` | `WS_URL` |
+|--------|----------------|----------|
+| Android emulator | `http://10.0.2.2:8080/api` | `ws://10.0.2.2:8080/ws/live` |
+| iOS simulator | `http://localhost:8080/api` | `ws://localhost:8080/ws/live` |
+| Physical phone (same Wi-Fi) | `http://YOUR_PC_LAN_IP:8080/api` | `ws://YOUR_PC_LAN_IP:8080/ws/live` |
 
-Terminal 2 — Metro bundler:
+Example for a phone (replace the IP with yours):
+
+```env
+API_BASE_URL=http://192.168.0.108:8080/api
+WS_URL=ws://192.168.0.108:8080/ws/live
+```
+
+`192.168.0.108` is this PC. `192.168.0.104` is the Redmi camera — do not use that in `mobile/.env`.
+
+How to get `YOUR_PC_LAN_IP` on Windows:
+
+```powershell
+ipconfig
+```
+
+Use the **IPv4 Address** of the Wi-Fi adapter (not `127.0.0.1`, not `10.0.2.2` on a real phone).
+
+After changing `mobile/.env`, restart Metro (stop it and run `npm start` again). Rebuild the app if the new URL does not apply.
+
+### Run the app
+
+Terminal A — backend already running on port 8080.
+
+Terminal B — Metro:
 
 ```bash
 cd mobile
 npm start
 ```
 
-Terminal 3 — launch on a device/emulator:
+Terminal C — install on emulator/phone:
 
 ```bash
 cd mobile
 npx react-native run-android
-# or
-npx react-native run-ios
 ```
 
-Other mobile scripts:
+iOS: `cd mobile/ios && pod install && cd ..` then `npx react-native run-ios`.
 
-```bash
-npm run lint        # ESLint
-npm run typecheck   # TypeScript check
-npm test            # Jest unit tests
-```
+Log in with `rohithm@gmail.com` / `Ammumega@1903` (from `ADMIN_EMAIL` / `ADMIN_PASSWORD` in `backend/.env`).
 
-### Run backend tests
+---
 
-```bash
-cd backend
-pytest -q
-```
+## Paths cheat sheet
 
-Run a single test file:
+| What | Path |
+|------|------|
+| Backend env | `backend/.env` (from `backend/.env.example`) |
+| Mobile env | `mobile/.env` (from `mobile/.env.example`) |
+| SQL schema | `backend/schema_mssql.sql` |
+| Python deps | `backend/requirements.txt` |
+| Backend venv | `backend/.venv` |
+| App entry | `backend/app/main.py` (`uvicorn app.main:app`) |
+| Vehicle model | `models/yolo11n.pt` → `YOLO_MODEL_PATH` |
+| Plate model | `models/license_plate.pt` → `LICENSE_PLATE_MODEL_PATH` |
+| Mobile package | `mobile/package.json` |
 
-```bash
-pytest tests/test_health.py -q
-```
+---
 
-## API reference
-
-With the backend running, interactive API documentation is available at:
-
-- Swagger UI: http://127.0.0.1:8011/docs
-- ReDoc: http://127.0.0.1:8011/redoc
-
-Main endpoints:
+## API (after backend is up)
 
 | Area | Path |
 |------|------|
 | Health | `GET /health` |
-| Auth | `POST /api/auth/login` |
+| Login | `POST /api/auth/login` |
 | Vehicles | `/api/vehicles` |
 | Alerts | `/api/alerts` |
 | Dashboard | `/api/dashboard/summary` |
-| Live monitoring | `/api/live/*` |
-| WebSocket feed | `WS /ws/live?token=<jwt>` |
-| Evidence media | `/api/evidence/media/*` |
+| Live | `/api/live/*` |
+| WebSocket | `WS /ws/live?token=<jwt>` |
+| Evidence | `/api/evidence/media/*` |
 
-See [backend/README.md](backend/README.md) for phase-by-phase API details.
-
-## Phase status
-
-| Phase | Description | Status |
-|-------|-------------|--------|
-| 1 | Structure, FastAPI, DB, config, health | Complete |
-| 2 | Vehicle/Detection models, Vehicle CRUD | Complete |
-| 3 | CameraService, Demo/IP cameras | Complete |
-| 4 | YOLO vehicle detection | Complete |
-| 5 | License plate detection | Complete |
-| 6 | EasyOCR plate reading | Complete |
-| 7 | Reserved parking zone detection | Complete |
-| 8 | Authorization logic | Complete |
-| 9 | Evidence storage | Complete |
-| 10 | Alerts + cooldown | Complete |
-| 11 | WebSocket live feed | Complete |
-| 12 | Mobile wire-up (JWT auth, dashboard stub, env) | Complete |
-| 13 | Dashboard (stats, repeat offenders, history, media) | Complete |
-| 14 | Live Monitoring (AI loop, WS overlays, mobile feed) | Complete |
-| 15 | Alerts (banner, filters, ack/resolve, alertId WS) | Complete |
-| 16 | Vehicle Management (CRUD, authorize/deauthorize) | Complete |
-| 17 | Settings (runtime config, camera, thresholds) | Complete |
-| 18–20 | Remaining phases | Pending |
-
-## Further reading
-
-- [backend/README.md](backend/README.md) — backend phases and API scope
-- [mobile/README.md](mobile/README.md) — mobile architecture and backend integration
-- [models/README.md](models/README.md) — AI model setup
+More detail: [backend/README.md](backend/README.md) · [mobile/README.md](mobile/README.md)

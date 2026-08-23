@@ -60,6 +60,26 @@ def test_detect_parses_mock_yolo_boxes() -> None:
     assert detections[0].class_name == "car"
     assert detections[0].confidence == pytest.approx(0.88)
     assert detections[0].bbox == (1, 3, 50, 70)
+    detector._model.predict.assert_called_once()
+    predict_kwargs = detector._model.predict.call_args.kwargs
+    assert predict_kwargs["conf"] == 0.20
+
+
+def test_detect_filters_below_application_threshold() -> None:
+    detector = VehicleDetector("unused.pt", confidence_threshold=0.55, auto_download=False)
+
+    box_car = MagicMock()
+    box_car.cls = [MagicMock(item=lambda: 2)]
+    box_car.conf = [MagicMock(item=lambda: 0.42)]
+    box_car.xyxy = [MagicMock(tolist=lambda: [1.0, 2.0, 40.0, 60.0])]
+
+    result = MagicMock()
+    result.boxes = [box_car]
+    detector._model = MagicMock()
+    detector._model.predict.return_value = [result]
+
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    assert detector.detect(frame) == []
 
 
 @pytest.mark.integration

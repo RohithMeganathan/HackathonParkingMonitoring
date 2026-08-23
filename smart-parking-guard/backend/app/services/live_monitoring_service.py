@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Any
 
 import numpy as np
 from sqlalchemy.orm import Session
@@ -12,20 +10,23 @@ from sqlalchemy.orm import Session
 from app.ai.errors import ModelNotAvailableError
 from app.ai.manager import vehicle_detector_manager
 from app.camera.manager import camera_manager
-from app.core.config import get_settings
 from app.core.logging import get_logger
+from app.core.runtime_settings import get_runtime_settings
 from app.services.evidence_service import EvidenceService
 from app.services.ocr_app_service import OCRApplicationService
-from app.services.parking_zone_service import ParkingZoneService
 from app.services.unauthorized_pipeline_service import UnauthorizedPipelineService
-from app.utils.geometry import pixel_bbox_to_normalized, polygon_to_normalized
+from app.utils.geometry import pixel_bbox_to_normalized
+from app.utils.plate import is_plausible_plate_number, normalize_plate_number
 from app.websocket.hub import (
     build_camera_status_event,
+    build_frame_update_event,
     build_vehicle_event,
     live_hub,
 )
 
 logger = get_logger(__name__)
+
+CAMERA_LABEL = "Live Camera"
 
 
 @dataclass(slots=True)
@@ -41,14 +42,17 @@ class LiveProcessResult:
 
 class LiveMonitoringService:
     """
-    Camera → YOLO → zone → plate → OCR → authorization → evidence/alert → WebSocket.
+    Camera → YOLO → plate → OCR → authorization → evidence/alert → WebSocket.
 
     Used by the background live worker and `POST /api/live/process`.
     """
 
+    _plate_buffer: list[str] = []
+    _PLATE_BUFFER_SIZE = 3
+    _PLATE_CONSENSUS = 2
+
     def __init__(self, db: Session) -> None:
         self.db = db
-        self.zones = ParkingZoneService(db)
         self.ocr = OCRApplicationService()
         self.pipeline = UnauthorizedPipelineService(db)
         self.evidence = EvidenceService(db)
@@ -62,41 +66,28 @@ class LiveMonitoringService:
         return self.process_frame(frame)
 
     def process_frame(self, frame: np.ndarray) -> LiveProcessResult:
-        settings = get_settings()
         h, w = frame.shape[:2]
-        zones = self.zones.list_active()
-        enforce_zones = bool(zones)
+        image_url = self._save_live_frame(frame)
+        vehicle_threshold = get_runtime_settings().get().vehicle_confidence_threshold
 
         vehicles = self._detect_vehicles(frame)
-        zone_match = None
-        primary_vehicle = None
-        if vehicles:
-            if enforce_zones:
-                in_zone, _memberships = self.zones.filter_vehicles_in_zones(vehicles, zones)
-                if in_zone:
-                    primary_vehicle = in_zone[0]
-                    zone_match = self.zones.find_zone_for_vehicle(primary_vehicle.center, zones)
-            else:
-                primary_vehicle = max(vehicles, key=lambda v: v.confidence)
-                zone_match = zones[0] if zones else None
+        vehicles = [v for v in vehicles if float(v.confidence) >= vehicle_threshold]
 
-        zone_name = getattr(zone_match, "name", None) or "Reserved Parking"
-        zone_id = getattr(zone_match, "id", None)
-        zone_polygon = polygon_to_normalized(
-            getattr(zone_match, "coordinates", None) if zone_match else None,
-            frame_width=w,
-            frame_height=h,
-        )
-        if not zone_polygon and zones:
-            zone_polygon = polygon_to_normalized(
-                zones[0].coordinates,
-                frame_width=w,
-                frame_height=h,
+        if not vehicles:
+            self._plate_buffer.clear()
+            self._broadcast_frame_update(image_url, w, h, vehicle_detected=False)
+            self._broadcast_camera_status()
+            return LiveProcessResult(
+                ok=True,
+                message="No vehicle detected",
+                vehicles_found=0,
+                image_url=image_url,
             )
 
-        vehicle_bbox = primary_vehicle.bbox if primary_vehicle else None
-        vehicle_confidence = float(primary_vehicle.confidence) if primary_vehicle else 0.0
-        vehicle_type = primary_vehicle.class_name if primary_vehicle else None
+        primary_vehicle = max(vehicles, key=lambda v: v.confidence)
+        vehicle_bbox = primary_vehicle.bbox
+        vehicle_confidence = float(primary_vehicle.confidence)
+        vehicle_type = primary_vehicle.class_name
 
         plate_bbox = None
         plate_number = None
@@ -106,8 +97,9 @@ class LiveMonitoringService:
             ocr_payload = self.ocr.read_frame(
                 frame,
                 use_vehicle_rois=True,
-                zones=zones if enforce_zones else None,
-                enforce_zones=enforce_zones,
+                enforce_zones=False,
+                vehicles=vehicles,
+                allow_full_frame_fallback=False,
             )
         except Exception as exc:  # noqa: BLE001
             logger.exception("Live OCR failed: %s", exc)
@@ -115,24 +107,28 @@ class LiveMonitoringService:
 
         best = ocr_payload.get("best") if isinstance(ocr_payload, dict) else None
         if best and best.get("normalized_text"):
-            plate_number = best["normalized_text"]
-            ocr_confidence = float(best.get("ocr_confidence") or 0.0)
-            if best.get("bbox"):
-                b = best["bbox"]
-                plate_bbox = (int(b["x1"]), int(b["y1"]), int(b["x2"]), int(b["y2"]))
+            candidate = normalize_plate_number(best["normalized_text"])
+            if is_plausible_plate_number(candidate):
+                plate_number = self._confirm_plate_reading(candidate)
+                if plate_number:
+                    ocr_confidence = float(best.get("ocr_confidence") or 0.0)
+                    if best.get("bbox"):
+                        b = best["bbox"]
+                        plate_bbox = (int(b["x1"]), int(b["y1"]), int(b["x2"]), int(b["y2"]))
+                else:
+                    logger.info(
+                        "Plate read %s — waiting for %s matching frames",
+                        candidate,
+                        self._PLATE_CONSENSUS,
+                    )
+            else:
+                logger.info(
+                    "Ignoring implausible OCR plate text=%r confidence=%.2f",
+                    candidate,
+                    float(best.get("ocr_confidence") or 0.0),
+                )
+                self._plate_buffer.clear()
 
-        # If zone enforcement excluded everything, still publish camera heartbeat.
-        if enforce_zones and zones and primary_vehicle is None and not plate_number:
-            image_url = self._save_live_frame(frame)
-            self._broadcast_camera_status()
-            return LiveProcessResult(
-                ok=True,
-                message="No vehicle inside reserved zone",
-                vehicles_found=len(vehicles),
-                image_url=image_url,
-            )
-
-        image_url = self._save_live_frame(frame)
         bounding_box = {
             "vehicle": pixel_bbox_to_normalized(
                 vehicle_bbox, frame_width=w, frame_height=h
@@ -141,23 +137,22 @@ class LiveMonitoringService:
         }
 
         if not plate_number:
-            # Still notify live UI with vehicle box if present.
-            if primary_vehicle is not None:
-                live_hub.broadcast_threadsafe(
-                    build_vehicle_event(
-                        "vehicle_detected",
-                        plate_number="UNKNOWN",
-                        confidence=vehicle_confidence,
-                        vehicle_confidence=vehicle_confidence,
-                        zone=zone_name,
-                        vehicle_type=vehicle_type,
-                        image_url=image_url,
-                        bounding_box=bounding_box,
-                        zone_polygon=zone_polygon,
-                        frame_width=w,
-                        frame_height=h,
-                    )
+            self._broadcast_frame_update(image_url, w, h, vehicle_detected=True)
+            live_hub.broadcast_threadsafe(
+                build_vehicle_event(
+                    "vehicle_detected",
+                    plate_number="UNKNOWN",
+                    confidence=vehicle_confidence,
+                    vehicle_confidence=vehicle_confidence,
+                    zone=CAMERA_LABEL,
+                    vehicle_type=vehicle_type,
+                    image_url=image_url,
+                    bounding_box=bounding_box,
+                    frame_width=w,
+                    frame_height=h,
+                    authorized=None,
                 )
+            )
             self._broadcast_camera_status()
             return LiveProcessResult(
                 ok=True,
@@ -166,7 +161,7 @@ class LiveMonitoringService:
                 image_url=image_url,
             )
 
-        # Full authorization + evidence + alert + WS path.
+        self._broadcast_frame_update(image_url, w, h, vehicle_detected=True)
         result = self.pipeline.process_frame(
             frame,
             plate_number=plate_number,
@@ -174,11 +169,9 @@ class LiveMonitoringService:
             ocr_confidence=ocr_confidence,
             vehicle_bbox=vehicle_bbox,
             plate_bbox=plate_bbox,
-            zone_id=zone_id,
-            zone_name=zone_name,
+            zone_name=CAMERA_LABEL,
             image_url=image_url,
             bounding_box=bounding_box,
-            zone_polygon=zone_polygon,
             frame_width=w,
             frame_height=h,
             vehicle_type=vehicle_type,
@@ -194,6 +187,15 @@ class LiveMonitoringService:
             image_url=image_url,
         )
 
+    def _confirm_plate_reading(self, candidate: str) -> str | None:
+        """Require the same plate on consecutive frames before alerting."""
+        self._plate_buffer.append(candidate)
+        if len(self._plate_buffer) > self._PLATE_BUFFER_SIZE:
+            self._plate_buffer.pop(0)
+        if self._plate_buffer.count(candidate) >= self._PLATE_CONSENSUS:
+            return candidate
+        return None
+
     def _detect_vehicles(self, frame: np.ndarray) -> list:
         try:
             detector = vehicle_detector_manager.get_ready_detector()
@@ -208,6 +210,23 @@ class LiveMonitoringService:
     def _save_live_frame(self, frame: np.ndarray) -> str:
         """Upload a stable live snapshot blob for the mobile Image view."""
         return self.evidence.save_live_frame(frame)
+
+    def _broadcast_frame_update(
+        self,
+        image_url: str,
+        frame_width: int,
+        frame_height: int,
+        *,
+        vehicle_detected: bool,
+    ) -> None:
+        live_hub.broadcast_threadsafe(
+            build_frame_update_event(
+                image_url=image_url,
+                frame_width=frame_width,
+                frame_height=frame_height,
+                vehicle_detected=vehicle_detected,
+            )
+        )
 
     def _latest_frame(self) -> np.ndarray | None:
         camera = camera_manager.camera

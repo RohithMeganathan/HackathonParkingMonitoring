@@ -57,7 +57,7 @@ class UnauthorizedPipelineService:
         vehicle_bbox: tuple[int, int, int, int] | None = None,
         plate_bbox: tuple[int, int, int, int] | None = None,
         zone_id: int | None = None,
-        zone_name: str = "Reserved Parking",
+        zone_name: str = "Live Camera",
         force_alert: bool = False,
         when: datetime | None = None,
         image_url: str | None = None,
@@ -91,11 +91,13 @@ class UnauthorizedPipelineService:
         )
 
         # Always emit a vehicle_detected event for live monitoring.
-        live_hub.broadcast_threadsafe(build_vehicle_event("vehicle_detected", **event_kwargs))
+        live_hub.broadcast_threadsafe(
+            build_vehicle_event("vehicle_detected", authorized=auth.authorized, **event_kwargs)
+        )
 
         if auth.authorized:
             live_hub.broadcast_threadsafe(
-                build_vehicle_event("authorized_vehicle", **event_kwargs)
+                build_vehicle_event("authorized_vehicle", authorized=True, **event_kwargs)
             )
             logger.info("Pipeline skip alert — plate=%s authorized", normalized)
             return UnauthorizedProcessResult(
@@ -135,7 +137,7 @@ class UnauthorizedPipelineService:
                 "alert_id": alert.id,
             }
             live_hub.broadcast_threadsafe(
-                build_vehicle_event("unauthorized_vehicle", **unauth_kwargs)
+                build_vehicle_event("unauthorized_vehicle", authorized=False, **unauth_kwargs)
             )
             message = "Unauthorized alert created"
         elif alert is not None:

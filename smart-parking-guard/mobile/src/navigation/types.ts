@@ -18,7 +18,6 @@ export type RootStackParamList = {
   AlertDetails: { alertId: string };
   VehicleDetails: { vehicleId: string };
   VehicleRegistration: { vehicleId?: string } | undefined;
-  ParkingZoneConfig: undefined;
   Settings: undefined;
 };
 

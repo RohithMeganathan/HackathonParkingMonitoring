@@ -23,6 +23,10 @@ COCO_VEHICLE_CLASS_IDS = {
 }
 VEHICLE_CLASS_NAMES = tuple(COCO_VEHICLE_CLASS_IDS.values())
 
+# YOLO `conf` for inference only — keep low for phone/webcam recall.
+# Results are filtered afterward with `confidence_threshold`.
+YOLO_INFERENCE_CONF = 0.20
+
 
 class VehicleDetector:
     """
@@ -121,9 +125,10 @@ class VehicleDetector:
         assert self._model is not None
 
         kwargs: dict = {
-            "conf": self.confidence_threshold,
+            "conf": YOLO_INFERENCE_CONF,
             "classes": list(COCO_VEHICLE_CLASS_IDS.keys()),
             "verbose": False,
+            "imgsz": 640,
         }
         if self.device:
             kwargs["device"] = self.device
@@ -136,15 +141,23 @@ class VehicleDetector:
 
         boxes = getattr(results[0], "boxes", None)
         if boxes is None or len(boxes) == 0:
-            logger.info("YOLO vehicle detection: 0 vehicles")
+            h, w = frame.shape[:2]
+            logger.info(
+                "YOLO vehicle detection: 0 raw candidates (frame=%sx%s threshold=%.2f)",
+                w,
+                h,
+                self.confidence_threshold,
+            )
             return detections
 
+        raw_scores: list[str] = []
         for box in boxes:
             cls_id = int(box.cls[0].item())
             class_name = COCO_VEHICLE_CLASS_IDS.get(cls_id)
             if class_name is None:
                 continue
             confidence = float(box.conf[0].item())
+            raw_scores.append(f"{class_name}:{confidence:.2f}")
             if confidence < self.confidence_threshold:
                 continue
             x1, y1, x2, y2 = (int(v) for v in box.xyxy[0].tolist())
@@ -156,11 +169,18 @@ class VehicleDetector:
                 )
             )
 
-        logger.info(
-            "YOLO vehicle detection: %s vehicle(s) %s",
-            len(detections),
-            [f"{d.class_name}:{d.confidence:.2f}" for d in detections],
-        )
+        if not detections and raw_scores:
+            logger.info(
+                "YOLO vehicle detection: 0 vehicles above %.2f (raw: %s)",
+                self.confidence_threshold,
+                raw_scores,
+            )
+        else:
+            logger.info(
+                "YOLO vehicle detection: %s vehicle(s) %s",
+                len(detections),
+                [f"{d.class_name}:{d.confidence:.2f}" for d in detections],
+            )
         return detections
 
     @staticmethod

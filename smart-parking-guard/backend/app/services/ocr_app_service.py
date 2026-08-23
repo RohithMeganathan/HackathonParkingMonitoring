@@ -15,15 +15,16 @@ from app.ai.manager import (
     vehicle_detector_manager,
 )
 from app.ai.ocr_service import OCRResult
-from app.ai.types import PlateDetection
+from app.ai.types import PlateDetection, VehicleDetection
 from app.camera.manager import camera_manager
-from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.core.runtime_settings import get_runtime_settings
 from app.models.parking_zone import ParkingZone
 from app.services.parking_zone_service import ParkingZoneService
 
 logger = get_logger(__name__)
+
+HEURISTIC_PLATE_CLASS = "heuristic_plate"
 
 
 class OCRApplicationService:
@@ -34,7 +35,9 @@ class OCRApplicationService:
         *,
         use_vehicle_rois: bool = True,
         zones: list[ParkingZone] | None = None,
-        enforce_zones: bool = True,
+        enforce_zones: bool = False,
+        vehicles: list[VehicleDetection] | None = None,
+        allow_full_frame_fallback: bool = True,
     ) -> dict:
         frame = self._latest_frame()
         return self.read_frame(
@@ -42,6 +45,8 @@ class OCRApplicationService:
             use_vehicle_rois=use_vehicle_rois,
             zones=zones,
             enforce_zones=enforce_zones,
+            vehicles=vehicles,
+            allow_full_frame_fallback=allow_full_frame_fallback,
         )
 
     def read_frame(
@@ -50,7 +55,9 @@ class OCRApplicationService:
         *,
         use_vehicle_rois: bool = True,
         zones: list[ParkingZone] | None = None,
-        enforce_zones: bool = True,
+        enforce_zones: bool = False,
+        vehicles: list[VehicleDetection] | None = None,
+        allow_full_frame_fallback: bool = True,
     ) -> dict:
         try:
             ocr = ocr_service_manager.get_ready_service()
@@ -65,23 +72,38 @@ class OCRApplicationService:
             use_vehicle_rois=use_vehicle_rois,
             zones=zones,
             enforce_zones=enforce_zones,
+            vehicles=vehicles,
         )
-        threshold = get_runtime_settings().get().ocr_confidence_threshold
+        runtime = get_runtime_settings().get()
+        ocr_threshold = runtime.ocr_confidence_threshold
+        plate_threshold = runtime.license_plate_confidence_threshold
         readings: list[dict] = []
 
         if not plates:
-            # Fallback full-frame OCR only when zones are not blocking the path.
-            if enforce_zones and zones:
-                logger.info("No in-zone plates found — skipping full-frame OCR fallback")
-            else:
-                result = ocr.read_plate(frame)
-                readings.append(self._reading_payload(result, plate=None, crop_b64=None))
-        else:
+            if allow_full_frame_fallback:
+                if enforce_zones and zones:
+                    logger.info("No in-zone plates found — skipping full-frame OCR fallback")
+                else:
+                    result = ocr.read_plate(frame)
+                    readings.append(self._reading_payload(result, plate=None, crop_b64=None))
+            elif use_vehicle_rois and vehicles:
+                logger.info(
+                    "Plate YOLO found nothing — trying OCR on lower vehicle band (%s vehicle(s))",
+                    len(vehicles),
+                )
+                plates = self._heuristic_plate_regions(frame, vehicles)
+
+        if plates:
             h, w = frame.shape[:2]
             for plate in plates:
+                is_heuristic = plate.class_name == HEURISTIC_PLATE_CLASS
+                if not is_heuristic and plate.confidence < plate_threshold:
+                    continue
                 x1, y1, x2, y2 = plate.bbox
-                x1, y1 = max(0, x1), max(0, y1)
-                x2, y2 = min(w, x2), min(h, y2)
+                pad_x = max(6, int((x2 - x1) * 0.12))
+                pad_y = max(4, int((y2 - y1) * 0.20))
+                x1, y1 = max(0, x1 - pad_x), max(0, y1 - pad_y)
+                x2, y2 = min(w, x2 + pad_x), min(h, y2 + pad_y)
                 crop = frame[y1:y2, x1:x2]
                 if crop.size == 0:
                     continue
@@ -95,18 +117,15 @@ class OCRApplicationService:
         accepted = [
             item
             for item in readings
-            if item["normalized_text"] and item["ocr_confidence"] >= threshold
+            if item["normalized_text"] and item["ocr_confidence"] >= ocr_threshold
         ]
-        best = None
-        pool = accepted or [r for r in readings if r["normalized_text"]] or readings
-        if pool:
-            best = max(pool, key=lambda item: item["ocr_confidence"])
+        best = max(accepted, key=lambda item: item["ocr_confidence"]) if accepted else None
 
         return {
             "count": len(readings),
             "readings": readings,
             "best": best,
-            "ocr_threshold": threshold,
+            "ocr_threshold": ocr_threshold,
             "frame_width": int(frame.shape[1]),
             "frame_height": int(frame.shape[0]),
             "model_ready": True,
@@ -124,11 +143,13 @@ class OCRApplicationService:
 
         result = ocr.read_plate(image)
         reading = self._reading_payload(result, plate=None, crop_b64=None)
+        threshold = get_runtime_settings().get().ocr_confidence_threshold
+        best = reading if reading["normalized_text"] and reading["ocr_confidence"] >= threshold else None
         return {
             "count": 1,
             "readings": [reading],
-            "best": reading if reading["normalized_text"] else None,
-            "ocr_threshold": get_runtime_settings().get().ocr_confidence_threshold,
+            "best": best,
+            "ocr_threshold": threshold,
             "frame_width": int(image.shape[1]),
             "frame_height": int(image.shape[0]),
             "model_ready": True,
@@ -141,26 +162,75 @@ class OCRApplicationService:
         use_vehicle_rois: bool,
         zones: list[ParkingZone] | None = None,
         enforce_zones: bool = True,
+        vehicles: list[VehicleDetection] | None = None,
     ) -> list[PlateDetection]:
         try:
             plate_detector = license_plate_detector_manager.get_ready_detector()
         except ModelNotAvailableError:
-            logger.warning("Plate detector unavailable — OCR will use full frame")
+            logger.warning("Plate detector unavailable — skipping plate detection")
             return []
 
-        if use_vehicle_rois:
+        if not use_vehicle_rois:
+            return plate_detector.detect(frame)
+
+        all_vehicles: list[VehicleDetection]
+        eligible: list[VehicleDetection]
+
+        if vehicles is not None:
+            all_vehicles = vehicles
+            eligible = vehicles
+        else:
             try:
-                vehicles = vehicle_detector_manager.get_ready_detector().detect(frame)
+                all_vehicles = vehicle_detector_manager.get_ready_detector().detect(frame)
             except ModelNotAvailableError:
-                vehicles = []
-            if vehicles:
-                if enforce_zones and zones is not None:
-                    vehicles, _ = ParkingZoneService().filter_vehicles_in_zones(vehicles, zones)
-                plates: list[PlateDetection] = []
-                for vehicle in vehicles:
-                    plates.extend(plate_detector.detect_in_roi(frame, vehicle.bbox))
-                return plates
-        return plate_detector.detect(frame)
+                all_vehicles = []
+
+            if enforce_zones and zones is not None:
+                eligible, _ = ParkingZoneService().filter_vehicles_in_zones(all_vehicles, zones)
+            else:
+                eligible = all_vehicles
+
+        if eligible:
+            plates: list[PlateDetection] = []
+            for vehicle in eligible:
+                plates.extend(plate_detector.detect_in_roi(frame, vehicle.bbox, padding=0.18))
+            return plates
+
+        if not all_vehicles and (not enforce_zones or not zones):
+            return plate_detector.detect(frame)
+
+        return []
+
+    @staticmethod
+    def _heuristic_plate_regions(
+        frame: np.ndarray,
+        vehicles: list[VehicleDetection],
+    ) -> list[PlateDetection]:
+        """
+        When plate YOLO misses, OCR the lower band of each vehicle box.
+
+        Plates on cars/bikes are usually in the bottom third of the vehicle ROI.
+        """
+        h, w = frame.shape[:2]
+        regions: list[PlateDetection] = []
+        for vehicle in vehicles:
+            x1, y1, x2, y2 = vehicle.bbox
+            bw, bh = max(1, x2 - x1), max(1, y2 - y1)
+            band_top = 0.50 if vehicle.class_name == "motorcycle" else 0.55
+            py1 = y1 + int(bh * band_top)
+            py2 = y2
+            px1 = max(0, x1 + int(bw * 0.08))
+            px2 = min(w, x2 - int(bw * 0.08))
+            if py2 - py1 < 12 or px2 - px1 < 24:
+                continue
+            regions.append(
+                PlateDetection(
+                    confidence=0.0,
+                    bbox=(px1, py1, px2, py2),
+                    class_name=HEURISTIC_PLATE_CLASS,
+                )
+            )
+        return regions
 
     def _latest_frame(self) -> np.ndarray:
         camera = camera_manager.camera

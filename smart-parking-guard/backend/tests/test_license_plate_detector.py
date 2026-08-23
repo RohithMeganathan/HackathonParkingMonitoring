@@ -41,11 +41,14 @@ def test_detect_parses_mock_plate_boxes() -> None:
     detector._model.names = {0: "license_plate"}
     detector._model.predict.return_value = [result]
 
-    frame = np.zeros((100, 120, 3), dtype=np.uint8)
+    frame = np.zeros((500, 500, 3), dtype=np.uint8)
     detections = detector.detect(frame)
     assert len(detections) == 1
     assert detections[0].confidence == pytest.approx(0.81)
     assert detections[0].bbox == (12, 18, 90, 44)
+    detector._model.predict.assert_called_once()
+    predict_kwargs = detector._model.predict.call_args.kwargs
+    assert predict_kwargs["conf"] == 0.15
 
 
 def test_detect_in_roi_maps_coordinates() -> None:

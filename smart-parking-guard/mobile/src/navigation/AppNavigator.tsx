@@ -13,7 +13,6 @@ import { BottomTabNavigator } from './BottomTabNavigator';
 import { AlertDetailsScreen } from '@screens/AlertDetailsScreen/AlertDetailsScreen';
 import { VehicleDetailsScreen } from '@screens/VehicleDetailsScreen/VehicleDetailsScreen';
 import { VehicleRegistrationScreen } from '@screens/VehicleRegistrationScreen/VehicleRegistrationScreen';
-import { ParkingZoneScreen } from '@screens/ParkingZoneScreen/ParkingZoneScreen';
 import { SettingsScreen } from '@screens/SettingsScreen/SettingsScreen';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -57,11 +56,6 @@ export const AppNavigator: React.FC = () => {
               name="VehicleRegistration"
               component={VehicleRegistrationScreen}
               options={{ headerShown: true, headerTitle: 'Register Vehicle', headerStyle: { backgroundColor: colors.surface }, headerTintColor: colors.textPrimary }}
-            />
-            <Stack.Screen
-              name="ParkingZoneConfig"
-              component={ParkingZoneScreen}
-              options={{ headerShown: true, headerTitle: 'Parking Zone Configuration', headerStyle: { backgroundColor: colors.surface }, headerTintColor: colors.textPrimary }}
             />
             <Stack.Screen
               name="Settings"

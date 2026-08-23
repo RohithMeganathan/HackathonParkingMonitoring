@@ -100,20 +100,16 @@ export const AlertDetailsScreen: React.FC = () => {
 
           <View style={styles.fieldRow}>
             <View style={styles.field}>
-              <Text style={styles.fieldLabel}>Zone</Text>
-              <Text style={styles.fieldValue}>{alert.zone}</Text>
-            </View>
-            <View style={styles.field}>
               <Text style={styles.fieldLabel}>Camera</Text>
               <Text style={styles.fieldValue}>{alert.cameraName}</Text>
             </View>
-          </View>
-
-          <View style={styles.fieldRow}>
             <View style={styles.field}>
               <Text style={styles.fieldLabel}>First Detected</Text>
               <Text style={styles.fieldValue}>{formatFullDateTime(alert.detectedAt)}</Text>
             </View>
+          </View>
+
+          <View style={styles.fieldRow}>
             <View style={styles.field}>
               <Text style={styles.fieldLabel}>Last Seen</Text>
               <Text style={styles.fieldValue}>

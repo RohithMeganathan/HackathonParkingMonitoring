@@ -28,7 +28,7 @@ class LicensePlateDetectionService:
         use_vehicle_rois: bool = True,
         include_annotated: bool = True,
         zones: list[ParkingZone] | None = None,
-        enforce_zones: bool = True,
+        enforce_zones: bool = False,
     ) -> dict:
         frame = self._latest_frame()
         return self.detect_frame(
@@ -46,7 +46,7 @@ class LicensePlateDetectionService:
         use_vehicle_rois: bool = True,
         include_annotated: bool = True,
         zones: list[ParkingZone] | None = None,
-        enforce_zones: bool = True,
+        enforce_zones: bool = False,
     ) -> dict:
         try:
             plate_detector = license_plate_detector_manager.get_ready_detector()
@@ -82,7 +82,7 @@ class LicensePlateDetectionService:
 
             if vehicles:
                 for vehicle in vehicles:
-                    plates.extend(plate_detector.detect_in_roi(frame, vehicle.bbox))
+                    plates.extend(plate_detector.detect_in_roi(frame, vehicle.bbox, padding=0.18))
             elif not all_vehicles:
                 # No vehicles at all — optional full-frame search only when zones not enforced
                 # or no zones configured.

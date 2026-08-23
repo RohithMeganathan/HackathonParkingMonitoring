@@ -101,8 +101,8 @@ class OCRService:
         frame = image.copy()
         h, w = frame.shape[:2]
 
-        # Upscale small crops — OCR struggles below ~100px width.
-        min_width = 200
+        # Upscale small crops — phone cameras often produce tiny plate ROIs.
+        min_width = 280
         if w < min_width:
             scale = min_width / max(w, 1)
             frame = cv2.resize(

@@ -8,7 +8,11 @@ import { EmptyState } from '@components/EmptyState';
 import { colors, radius, spacing, typography, elevation } from '@theme/index';
 import { useWebSocketEvent, useWebSocketState } from '@hooks/useWebSocket';
 import { Detection } from '@types/detection';
-import { WSCameraStatusPayload, WSVehicleEventPayload } from '@types/websocket';
+import {
+  WSCameraStatusPayload,
+  WSFrameUpdatePayload,
+  WSVehicleEventPayload,
+} from '@types/websocket';
 import { CameraConnectionStatus } from '@types/camera';
 import { DetectionOverlay } from './DetectionOverlay';
 import { formatTime } from '@utils/dateUtils';
@@ -16,9 +20,17 @@ import { resolveMediaUrl } from '@utils/mediaUrl';
 
 export const LiveMonitoringScreen: React.FC = () => {
   const wsState = useWebSocketState();
+  const [frameUrl, setFrameUrl] = useState<string | null>(null);
   const [detection, setDetection] = useState<Detection | null>(null);
   const [frameSize, setFrameSize] = useState({ width: 0, height: 0 });
   const [cameraStatus, setCameraStatus] = useState<CameraConnectionStatus | null>(null);
+
+  const handleFrameUpdate = useCallback((msg: WSFrameUpdatePayload) => {
+    setFrameUrl(resolveMediaUrl(msg.imageUrl));
+    if (!msg.vehicleDetected) {
+      setDetection(null);
+    }
+  }, []);
 
   const handleVehicleEvent = useCallback((msg: WSVehicleEventPayload) => {
     if (
@@ -29,22 +41,65 @@ export const LiveMonitoringScreen: React.FC = () => {
       return;
     }
 
-    setDetection(prev => ({
-      id: `${msg.timestamp}-${msg.plateNumber}-${msg.event}`,
-      plateNumber: msg.plateNumber,
-      ownerName: msg.ownerName ?? prev?.ownerName,
-      vehicleType: msg.vehicleType ?? prev?.vehicleType ?? 'car',
-      vehicleConfidence: msg.vehicleConfidence ?? prev?.vehicleConfidence ?? 0,
-      ocrConfidence: msg.confidence ?? prev?.ocrConfidence ?? 0,
-      zone: msg.zone ?? prev?.zone ?? 'Reserved Parking',
-      authorized: msg.event === 'authorized_vehicle',
-      cameraName: msg.cameraName ?? prev?.cameraName ?? 'Main Parking Camera',
-      imageUrl: resolveMediaUrl(msg.imageUrl) ?? prev?.imageUrl,
-      plateImageUrl: resolveMediaUrl(msg.plateImageUrl) ?? prev?.plateImageUrl,
+    const vehicleConfidence = msg.vehicleConfidence ?? 0;
+    if (vehicleConfidence <= 0) {
+      return;
+    }
+
+    const plateNumber = msg.plateNumber;
+    const hasReadablePlate = plateNumber && plateNumber !== 'UNKNOWN';
+    const authorized =
+      msg.authorized ??
+      (msg.event === 'authorized_vehicle'
+        ? true
+        : msg.event === 'unauthorized_vehicle'
+        ? false
+        : undefined);
+
+    if (!hasReadablePlate && authorized === undefined) {
+      setDetection({
+        id: `${msg.timestamp}-scanning`,
+        plateNumber: 'UNKNOWN',
+        ownerName: undefined,
+        vehicleType: msg.vehicleType ?? 'car',
+        vehicleConfidence,
+        ocrConfidence: msg.confidence ?? 0,
+        zone: msg.zone ?? 'Live Camera',
+        authorized: false,
+        cameraName: msg.cameraName ?? 'Primary Camera',
+        imageUrl: resolveMediaUrl(msg.imageUrl),
+        plateImageUrl: resolveMediaUrl(msg.plateImageUrl),
+        timestamp: msg.timestamp,
+        boundingBox: msg.boundingBox,
+      });
+      if (msg.imageUrl) {
+        setFrameUrl(resolveMediaUrl(msg.imageUrl));
+      }
+      return;
+    }
+
+    if (!hasReadablePlate) {
+      return;
+    }
+
+    setDetection({
+      id: `${msg.timestamp}-${plateNumber}-${msg.event}`,
+      plateNumber,
+      ownerName: msg.ownerName,
+      vehicleType: msg.vehicleType ?? 'car',
+      vehicleConfidence,
+      ocrConfidence: msg.confidence ?? 0,
+      zone: msg.zone ?? 'Live Camera',
+      authorized: authorized === true,
+      cameraName: msg.cameraName ?? 'Primary Camera',
+      imageUrl: resolveMediaUrl(msg.imageUrl),
+      plateImageUrl: resolveMediaUrl(msg.plateImageUrl),
       timestamp: msg.timestamp,
-      boundingBox: msg.boundingBox ?? prev?.boundingBox,
-      zonePolygon: msg.zonePolygon ?? prev?.zonePolygon,
-    }));
+      boundingBox: msg.boundingBox,
+    });
+    if (msg.imageUrl) {
+      setFrameUrl(resolveMediaUrl(msg.imageUrl));
+    }
   }, []);
 
   const handleCameraStatus = useCallback((msg: WSCameraStatusPayload) => {
@@ -53,6 +108,7 @@ export const LiveMonitoringScreen: React.FC = () => {
     }
   }, []);
 
+  useWebSocketEvent('frame_update', handleFrameUpdate as any);
   useWebSocketEvent('vehicle_detected', handleVehicleEvent as any);
   useWebSocketEvent('authorized_vehicle', handleVehicleEvent as any);
   useWebSocketEvent('unauthorized_vehicle', handleVehicleEvent as any);
@@ -67,13 +123,23 @@ export const LiveMonitoringScreen: React.FC = () => {
   const cameraOnline =
     cameraStatus === 'online' || (cameraStatus == null && feedLive);
 
+  const showPlateDetails =
+    !!detection &&
+    detection.plateNumber !== 'UNKNOWN' &&
+    detection.vehicleConfidence > 0;
+
+  const showScanningDetails =
+    !!detection &&
+    detection.plateNumber === 'UNKNOWN' &&
+    detection.vehicleConfidence > 0;
+
   return (
     <ScreenContainer>
       <ScrollView contentContainerStyle={styles.scroll}>
         <View style={styles.header}>
           <View>
             <Text style={styles.eyebrow}>LIVE MONITORING</Text>
-            <Text style={styles.title}>{detection?.cameraName ?? 'Main Parking Camera'}</Text>
+            <Text style={styles.title}>{detection?.cameraName ?? 'Primary Camera'}</Text>
           </View>
           <StatusBadge
             label={
@@ -96,8 +162,8 @@ export const LiveMonitoringScreen: React.FC = () => {
         </View>
 
         <View style={styles.frame} onLayout={onFrameLayout}>
-          {detection?.imageUrl ? (
-            <Image source={{ uri: detection.imageUrl }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+          {frameUrl ? (
+            <Image source={{ uri: frameUrl }} style={StyleSheet.absoluteFill} resizeMode="cover" />
           ) : (
             <View style={styles.framePlaceholder}>
               <Icon name="cctv" size={32} color={colors.textTertiary} />
@@ -115,50 +181,63 @@ export const LiveMonitoringScreen: React.FC = () => {
           </View>
         </View>
 
-        {detection ? (
+        {showPlateDetails ? (
           <View style={styles.detailsCard}>
             <View style={styles.detailsHeader}>
               <Text style={styles.sectionLabel}>DETECTED VEHICLE</Text>
               <StatusBadge
-                label={detection.authorized ? 'AUTHORIZED' : 'UNAUTHORIZED'}
-                tone={detection.authorized ? 'success' : 'danger'}
+                label={detection!.authorized ? 'AUTHORIZED' : 'UNAUTHORIZED'}
+                tone={detection!.authorized ? 'success' : 'danger'}
               />
             </View>
 
             <View style={styles.fieldRow}>
               <View style={styles.field}>
                 <Text style={styles.fieldLabel}>Type</Text>
-                <Text style={styles.fieldValue}>{capitalize(detection.vehicleType)}</Text>
+                <Text style={styles.fieldValue}>{capitalize(detection!.vehicleType)}</Text>
               </View>
               <View style={styles.field}>
                 <Text style={styles.fieldLabel}>License Plate</Text>
-                <Text style={styles.fieldValuePlate}>{detection.plateNumber}</Text>
+                <Text style={styles.fieldValuePlate}>{detection!.plateNumber}</Text>
               </View>
             </View>
 
             <View style={styles.fieldRow}>
               <View style={styles.field}>
-                <Text style={styles.fieldLabel}>Parking Zone</Text>
-                <Text style={styles.fieldValue}>{detection.zone}</Text>
+                <Text style={styles.fieldLabel}>Detected</Text>
+                <Text style={styles.fieldValue}>{formatTime(detection!.timestamp)}</Text>
               </View>
               <View style={styles.field}>
-                <Text style={styles.fieldLabel}>Detected</Text>
-                <Text style={styles.fieldValue}>{formatTime(detection.timestamp)}</Text>
+                <Text style={styles.fieldLabel}>Camera</Text>
+                <Text style={styles.fieldValue}>{detection!.cameraName}</Text>
               </View>
             </View>
 
-            {!!detection.ownerName && (
+            {!!detection!.ownerName && (
               <View style={styles.fieldRow}>
                 <View style={styles.field}>
                   <Text style={styles.fieldLabel}>Owner</Text>
-                  <Text style={styles.fieldValue}>{detection.ownerName}</Text>
+                  <Text style={styles.fieldValue}>{detection!.ownerName}</Text>
                 </View>
               </View>
             )}
 
             <View style={styles.confidenceRow}>
-              <ConfidenceBadge label="Vehicle Confidence" value={detection.vehicleConfidence} />
-              <ConfidenceBadge label="OCR Confidence" value={detection.ocrConfidence} />
+              <ConfidenceBadge label="Vehicle Confidence" value={detection!.vehicleConfidence} />
+              <ConfidenceBadge label="OCR Confidence" value={detection!.ocrConfidence} />
+            </View>
+          </View>
+        ) : showScanningDetails ? (
+          <View style={styles.detailsCard}>
+            <View style={styles.detailsHeader}>
+              <Text style={styles.sectionLabel}>VEHICLE DETECTED</Text>
+              <StatusBadge label="READING PLATE" tone="warning" />
+            </View>
+            <Text style={styles.scanningText}>
+              A vehicle is in view. Waiting for a readable license plate before creating an alert.
+            </Text>
+            <View style={styles.confidenceRow}>
+              <ConfidenceBadge label="Vehicle Confidence" value={detection!.vehicleConfidence} />
             </View>
           </View>
         ) : (
@@ -166,7 +245,7 @@ export const LiveMonitoringScreen: React.FC = () => {
             <EmptyState
               icon="motion-sensor"
               title="Monitoring for vehicles"
-              subtitle="Detection details will appear here in real time as the AI analyzes the camera feed."
+              subtitle="The camera feed updates continuously. Detection details appear only when a real vehicle is found."
             />
           </View>
         )}
@@ -208,5 +287,6 @@ const styles = StyleSheet.create({
   fieldValue: { ...typography.bodyStrong, color: colors.textPrimary },
   fieldValuePlate: { ...typography.mono, fontSize: 16, color: colors.textPrimary },
   confidenceRow: { flexDirection: 'row', gap: spacing.lg, marginTop: spacing.xs },
+  scanningText: { ...typography.body, color: colors.textSecondary, marginBottom: spacing.lg },
   emptyWrap: { marginTop: spacing.lg, backgroundColor: colors.surfaceCard, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border },
 });

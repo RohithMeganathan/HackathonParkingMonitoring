@@ -120,7 +120,7 @@ export const LoginScreen: React.FC = () => {
           <View style={styles.footer}>
             <Icon name="shield-check-outline" size={14} color={colors.textTertiary} />
             <Text style={styles.footerText}>
-              Demo: admin@smartparking.guard / admin123
+              Login: rohithm@gmail.com / Ammumega@1903
             </Text>
           </View>
         </ScrollView>

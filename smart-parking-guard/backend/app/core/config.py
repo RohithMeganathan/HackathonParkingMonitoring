@@ -53,12 +53,12 @@ class Settings(BaseSettings):
 
     detection_cooldown_seconds: int = Field(default=60, alias="DETECTION_COOLDOWN_SECONDS")
     vehicle_confidence_threshold: float = Field(
-        default=0.45,
+        default=0.40,
         alias="VEHICLE_CONFIDENCE_THRESHOLD",
     )
-    ocr_confidence_threshold: float = Field(default=0.40, alias="OCR_CONFIDENCE_THRESHOLD")
+    ocr_confidence_threshold: float = Field(default=0.50, alias="OCR_CONFIDENCE_THRESHOLD")
     license_plate_confidence_threshold: float = Field(
-        default=0.25,
+        default=0.20,
         alias="LICENSE_PLATE_CONFIDENCE_THRESHOLD",
     )
 
@@ -66,7 +66,7 @@ class Settings(BaseSettings):
 
     live_monitoring_enabled: bool = Field(default=True, alias="LIVE_MONITORING_ENABLED")
     live_monitoring_always: bool = Field(default=False, alias="LIVE_MONITORING_ALWAYS")
-    live_interval_seconds: float = Field(default=3.0, alias="LIVE_INTERVAL_SECONDS")
+    live_interval_seconds: float = Field(default=5.0, alias="LIVE_INTERVAL_SECONDS")
 
     @property
     def is_mssql(self) -> bool:

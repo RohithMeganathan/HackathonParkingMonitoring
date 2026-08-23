@@ -137,6 +137,7 @@ def build_vehicle_event(
     frame_width: int | None = None,
     frame_height: int | None = None,
     alert_id: int | str | None = None,
+    authorized: bool | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "event": event,
@@ -146,6 +147,8 @@ def build_vehicle_event(
         "cameraName": camera_name,
         "timestamp": timestamp or _utc_now_iso(),
     }
+    if authorized is not None:
+        payload["authorized"] = bool(authorized)
     if owner_name is not None:
         payload["ownerName"] = owner_name
     if vehicle_type is not None:
@@ -167,6 +170,25 @@ def build_vehicle_event(
     if alert_id is not None:
         payload["alertId"] = str(alert_id)
     return payload
+
+
+def build_frame_update_event(
+    *,
+    image_url: str,
+    frame_width: int,
+    frame_height: int,
+    vehicle_detected: bool = False,
+    timestamp: str | None = None,
+) -> dict[str, Any]:
+    """Push a fresh camera JPEG every cycle so the mobile feed does not freeze."""
+    return {
+        "event": "frame_update",
+        "imageUrl": image_url,
+        "frameWidth": int(frame_width),
+        "frameHeight": int(frame_height),
+        "vehicleDetected": bool(vehicle_detected),
+        "timestamp": timestamp or _utc_now_iso(),
+    }
 
 
 def build_camera_status_event(

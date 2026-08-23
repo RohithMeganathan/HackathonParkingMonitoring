@@ -1,12 +1,15 @@
-"""HTTP / RTSP IP camera acquisition via OpenCV."""
+"""HTTP / RTSP IP camera acquisition via OpenCV (RTSP) or HTTP snapshots."""
 
 from __future__ import annotations
 
+import threading
 import time
 from urllib.parse import quote, urlparse, urlunparse
 
 import cv2
 import numpy as np
+import requests
+from requests.auth import HTTPBasicAuth, HTTPDigestAuth
 
 from app.camera.base import CameraService
 from app.core.logging import get_logger
@@ -58,7 +61,7 @@ def redact_url(url: str) -> str:
 
 
 class IPCameraService(CameraService):
-    """OpenCV-backed HTTP/RTSP camera (ESP32-CAM, Tapo, Hikvision, Dahua, etc.)."""
+    """HTTP snapshots (IP Webcam) or OpenCV RTSP capture."""
 
     def __init__(
         self,
@@ -77,7 +80,6 @@ class IPCameraService(CameraService):
 
         self._configured_type = "http" if camera_type.lower() == "http" else "rtsp"
         if camera_type.lower() == "ip":
-            # Infer from URL scheme when type is generic "ip".
             scheme = urlparse(stream_url).scheme.lower()
             self._configured_type = "http" if scheme in {"http", "https"} else "rtsp"
 
@@ -89,9 +91,14 @@ class IPCameraService(CameraService):
         self._open_timeout_ms = open_timeout_ms
         self._read_timeout_ms = read_timeout_ms
         self._max_reconnect_attempts = max_reconnect_attempts
+        self._http_mode = self._configured_type == "http"
 
         self._capture: cv2.VideoCapture | None = None
         self._latest_frame: np.ndarray | None = None
+        self._frame_lock = threading.Lock()
+        self._http_session = requests.Session()
+        self._prefetch_thread: threading.Thread | None = None
+        self._prefetch_stop = threading.Event()
         self._connected = False
         self._status = "offline"
         self._last_error: str | None = None
@@ -113,19 +120,79 @@ class IPCameraService(CameraService):
     def last_connected_at(self) -> float | None:
         return self._last_connected_at
 
+    def _snapshot_url(self) -> str:
+        """IP Webcam `/video` is MJPEG; OpenCV cannot open it. Use `/shot.jpg`."""
+        parsed = urlparse(self._raw_url)
+        path = (parsed.path or "").rstrip("/")
+        if path.endswith("/video") or path.endswith("/videofeed") or path.endswith("/mjpegfeed"):
+            path = "/shot.jpg"
+        elif not path or path == "/":
+            path = "/shot.jpg"
+        host = parsed.hostname or ""
+        if parsed.port:
+            host = f"{host}:{parsed.port}"
+        return urlunparse(parsed._replace(netloc=host, path=path, query="", fragment=""))
+
+    def _fetch_http_frame(self) -> np.ndarray:
+        url = self._snapshot_url()
+        timeout = max(self._read_timeout_ms / 1000.0, 3.0)
+        if self._username:
+            auths: list[HTTPDigestAuth | HTTPBasicAuth | None] = [
+                HTTPDigestAuth(self._username, self._password),
+                HTTPBasicAuth(self._username, self._password),
+            ]
+        else:
+            auths = [None]
+
+        last_error = "HTTP camera request failed"
+        for auth in auths:
+            response = self._http_session.get(url, auth=auth, timeout=timeout)
+            if response.status_code == 401:
+                last_error = (
+                    "401 Unauthorized from IP Webcam — check CAMERA_USERNAME / "
+                    "CAMERA_PASSWORD, or turn off login in the IP Webcam app"
+                )
+                continue
+            response.raise_for_status()
+            decoded = cv2.imdecode(
+                np.frombuffer(response.content, dtype=np.uint8),
+                cv2.IMREAD_COLOR,
+            )
+            if decoded is None:
+                last_error = "Camera returned data that is not a valid JPEG"
+                continue
+            return decoded
+        raise RuntimeError(last_error)
+
     def connect(self) -> None:
         self._status = "connecting"
         self.disconnect()
 
-        if not self._stream_url:
+        if not self._raw_url:
             self._fail("CAMERA_URL is empty")
+            return
+
+        if self._http_mode:
+            safe_url = redact_url(self._snapshot_url())
+            logger.info("Connecting IP camera type=http snapshot=%s", safe_url)
+            try:
+                frame = self._fetch_http_frame()
+            except Exception as exc:  # noqa: BLE001
+                self._fail(str(exc))
+                return
+            self._latest_frame = frame
+            self._connected = True
+            self._status = "online"
+            self._last_error = None
+            self._last_connected_at = time.time()
+            self._start_http_prefetch()
+            logger.info("IP camera connected type=http")
             return
 
         safe_url = redact_url(self._stream_url)
         logger.info("Connecting IP camera type=%s url=%s", self._configured_type, safe_url)
 
-        capture = cv2.VideoCapture(self._stream_url)
-        # Best-effort timeouts (backend-dependent; ignored if unsupported).
+        capture = cv2.VideoCapture(self._stream_url, cv2.CAP_FFMPEG)
         try:
             capture.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, float(self._open_timeout_ms))
             capture.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, float(self._read_timeout_ms))
@@ -152,6 +219,7 @@ class IPCameraService(CameraService):
         logger.info("IP camera connected type=%s", self._configured_type)
 
     def disconnect(self) -> None:
+        self._stop_http_prefetch()
         if self._capture is not None:
             self._capture.release()
             self._capture = None
@@ -161,14 +229,28 @@ class IPCameraService(CameraService):
         logger.info("IP camera disconnected type=%s", self._configured_type)
 
     def is_available(self) -> bool:
-        return (
-            self._connected
-            and self._status == "online"
-            and self._capture is not None
-            and self._capture.isOpened()
-        )
+        if not (self._connected and self._status == "online"):
+            return False
+        if self._http_mode:
+            return self._latest_frame is not None
+        return self._capture is not None and self._capture.isOpened()
 
     def get_frame(self) -> np.ndarray | None:
+        if self._http_mode:
+            with self._frame_lock:
+                if self._latest_frame is not None:
+                    return self._latest_frame.copy()
+            try:
+                frame = self._fetch_http_frame()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("HTTP camera frame read failed: %s", exc)
+                return None
+            with self._frame_lock:
+                self._latest_frame = frame
+            self._connected = True
+            self._status = "online"
+            return frame.copy()
+
         if not self.is_available() or self._capture is None:
             return None
 
@@ -183,9 +265,42 @@ class IPCameraService(CameraService):
         return frame.copy()
 
     def get_latest_frame(self) -> np.ndarray | None:
-        if self._latest_frame is None:
-            return None
-        return self._latest_frame.copy()
+        with self._frame_lock:
+            if self._latest_frame is None:
+                return None
+            return self._latest_frame.copy()
+
+    def _start_http_prefetch(self) -> None:
+        if self._prefetch_thread and self._prefetch_thread.is_alive():
+            return
+        self._prefetch_stop.clear()
+        self._prefetch_thread = threading.Thread(
+            target=self._http_prefetch_loop,
+            name="ip-camera-http-prefetch",
+            daemon=True,
+        )
+        self._prefetch_thread.start()
+
+    def _stop_http_prefetch(self) -> None:
+        self._prefetch_stop.set()
+        thread = self._prefetch_thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=1.0)
+        self._prefetch_thread = None
+
+    def _http_prefetch_loop(self) -> None:
+        while not self._prefetch_stop.is_set():
+            try:
+                frame = self._fetch_http_frame()
+                with self._frame_lock:
+                    self._latest_frame = frame
+                self._connected = True
+                self._status = "online"
+                self._last_error = None
+                self._last_connected_at = time.time()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("HTTP camera prefetch failed: %s", exc)
+            self._prefetch_stop.wait(timeout=1.0)
 
     def reconnect(self) -> bool:
         logger.info(
@@ -210,7 +325,7 @@ class IPCameraService(CameraService):
             {
                 "id": "ip-camera",
                 "name": self.name,
-                "stream_url": redact_url(self._stream_url),
+                "stream_url": redact_url(self._snapshot_url() if self._http_mode else self._stream_url),
                 "last_error": self._last_error,
                 "last_connected_at": self._last_connected_at,
                 "has_latest_frame": self._latest_frame is not None,

@@ -41,10 +41,14 @@ async def lifespan(_: FastAPI):
         raise
 
     # Camera / model failures must not prevent the API from serving requests.
+    from app.core.runtime_settings import get_runtime_settings
+
+    get_runtime_settings().reset_from_env()
     camera_manager.start(current_settings)
     vehicle_detector_manager.start(current_settings)
     license_plate_detector_manager.start(current_settings)
     ocr_service_manager.start(current_settings)
+    get_runtime_settings().apply_to_detectors()
 
     from app.services.live_monitor_worker import live_monitor_worker
 

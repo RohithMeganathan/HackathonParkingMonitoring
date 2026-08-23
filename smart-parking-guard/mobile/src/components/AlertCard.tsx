@@ -46,7 +46,7 @@ export const AlertCard: React.FC<AlertCardProps> = ({ alert, onPress }) => {
           {isActive && <Icon name="alert" size={14} color={colors.danger} style={{ marginRight: spacing.xs }} />}
           <Text style={styles.plate}>{alert.plateNumber}</Text>
         </View>
-        <Text style={styles.zone} numberOfLines={1}>{alert.zone}</Text>
+        <Text style={styles.zone} numberOfLines={1}>{alert.cameraName}</Text>
         <View style={styles.metaRow}>
           <Icon name="clock-outline" size={12} color={colors.textTertiary} />
           <Text style={styles.metaText}>

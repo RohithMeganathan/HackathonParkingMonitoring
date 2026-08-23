@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 from app.ai.errors import ModelNotAvailableError
@@ -12,6 +13,10 @@ from app.core.logging import get_logger
 from app.utils.paths import resolve_project_path
 
 logger = get_logger(__name__)
+
+# Low conf for YOLO inference — plates on phone webcams are often small/low score.
+PLATE_YOLO_INFERENCE_CONF = 0.15
+PLATE_MIN_SIDE_PX = 400
 
 
 class LicensePlateDetector:
@@ -76,6 +81,20 @@ class LicensePlateDetector:
                 f"{self._missing_model_message(path)}",
             ) from exc
 
+    @staticmethod
+    def _upscale_for_inference(frame: np.ndarray) -> tuple[np.ndarray, float]:
+        h, w = frame.shape[:2]
+        min_side = min(h, w)
+        if min_side >= PLATE_MIN_SIDE_PX:
+            return frame, 1.0
+        scale = PLATE_MIN_SIDE_PX / max(min_side, 1)
+        upscaled = cv2.resize(
+            frame,
+            (int(w * scale), int(h * scale)),
+            interpolation=cv2.INTER_CUBIC,
+        )
+        return upscaled, scale
+
     def detect(self, frame: np.ndarray) -> list[PlateDetection]:
         """
         Detect license plates in a BGR image (full frame or vehicle crop).
@@ -89,44 +108,63 @@ class LicensePlateDetector:
             self.load()
         assert self._model is not None
 
+        working, scale = self._upscale_for_inference(frame)
         kwargs: dict = {
-            "conf": self.confidence_threshold,
+            "conf": PLATE_YOLO_INFERENCE_CONF,
             "verbose": False,
+            "imgsz": 640,
         }
         if self.device:
             kwargs["device"] = self.device
 
-        results = self._model.predict(frame, **kwargs)
+        results = self._model.predict(working, **kwargs)
         detections: list[PlateDetection] = []
         if not results:
             return detections
 
         boxes = getattr(results[0], "boxes", None)
         if boxes is None or len(boxes) == 0:
-            logger.info("License-plate detection: 0 plates")
+            h, w = frame.shape[:2]
+            logger.info(
+                "License-plate detection: 0 raw candidates (crop=%sx%s threshold=%.2f)",
+                w,
+                h,
+                self.confidence_threshold,
+            )
             return detections
 
         names = getattr(self._model, "names", {}) or {}
+        raw_scores: list[str] = []
         for box in boxes:
             confidence = float(box.conf[0].item())
-            if confidence < self.confidence_threshold:
-                continue
             cls_id = int(box.cls[0].item())
             class_name = str(names.get(cls_id, "license_plate"))
-            x1, y1, x2, y2 = (int(v) for v in box.xyxy[0].tolist())
+            x1, y1, x2, y2 = (float(v) for v in box.xyxy[0].tolist())
+            if scale != 1.0:
+                x1, y1, x2, y2 = x1 / scale, y1 / scale, x2 / scale, y2 / scale
+            raw_scores.append(f"{class_name}:{confidence:.2f}")
+            if confidence < self.confidence_threshold:
+                continue
             detections.append(
                 PlateDetection(
                     confidence=confidence,
-                    bbox=(x1, y1, x2, y2),
+                    bbox=(int(x1), int(y1), int(x2), int(y2)),
                     class_name=class_name,
                 )
             )
 
-        logger.info(
-            "License-plate detection: %s plate(s) %s",
-            len(detections),
-            [f"{d.confidence:.2f}" for d in detections],
-        )
+        if not detections and raw_scores:
+            logger.info(
+                "License-plate detection: 0 plates above %.2f (raw: %s)",
+                self.confidence_threshold,
+                raw_scores,
+            )
+        else:
+            logger.info(
+                "License-plate detection: %s plate(s) %s",
+                len(detections),
+                [f"{d.confidence:.2f}" for d in detections],
+            )
         return detections
 
     def detect_in_roi(
