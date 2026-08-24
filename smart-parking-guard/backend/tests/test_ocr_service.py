@@ -48,6 +48,20 @@ def test_read_plate_with_mocked_easyocr() -> None:
     assert "TN" in result.plate_text.upper()
 
 
+def test_read_two_line_bands_mocked() -> None:
+    service = OCRService(confidence_threshold=0.3)
+    service._reader = MagicMock()
+    service._reader.readtext.side_effect = [
+        [([[0, 0], [10, 0], [10, 10], [0, 10]], "TN50", 0.92)],
+        [([[0, 0], [10, 0], [10, 10], [0, 10]], "AK4747", 0.90)],
+        [([[0, 0], [10, 0], [10, 10], [0, 10]], "TN50", 0.92)],
+        [([[0, 0], [10, 0], [10, 10], [0, 10]], "AK4747", 0.90)],
+    ]
+    image = np.full((60, 200, 3), 230, dtype=np.uint8)
+    results = service._read_two_line_bands(image)
+    assert any(item.normalized_text == "TN50AK4747" for item in results)
+
+
 def test_normalize_examples() -> None:
     assert normalize_plate_number("tn 01 ab 1234") == "TN01AB1234"
     assert normalize_plate_number(" KA-05-MG-7788 ") == "KA05MG7788"

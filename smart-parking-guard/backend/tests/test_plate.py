@@ -9,6 +9,7 @@ from app.utils.plate import (
     normalize_plate_number,
     pick_plate_consensus,
     plates_are_ocr_variants,
+    plates_likely_same_vehicle,
     repair_indian_plate_ocr,
 )
 
@@ -60,6 +61,19 @@ def test_repair_tt_misread_as_tn_shuffled() -> None:
     assert normalize_plate_from_ocr("AK47TT5047") == "TN50AK4747"
 
 
+def test_repair_two_line_digit_bleed_tn47ak5047() -> None:
+    """Two-line TN 50 / AK 4747 scrambled as TN47AK5047."""
+    assert normalize_plate_from_ocr("TN47AK5047") == "TN50AK4747"
+    assert normalize_plate_from_ocr("TN 47 AK 5047") == "TN50AK4747"
+
+
+def test_assemble_indian_two_line() -> None:
+    from app.utils.plate import assemble_indian_two_line
+
+    assert assemble_indian_two_line("TN 50", "AK 4747") == "TN50AK4747"
+    assert assemble_indian_two_line("TN50", "AK4747") == "TN50AK4747"
+
+
 def test_format_plate_display() -> None:
     assert format_plate_display("TN50AK4747") == "TN 50 AK 4747"
 
@@ -80,3 +94,14 @@ def test_pick_plate_consensus_groups_noisy_reads() -> None:
         "KA01AB1234",
     ]
     assert pick_plate_consensus(reads, min_count=3) == "TN50AK4747"
+
+
+def test_pick_plate_consensus_two_similar_reads() -> None:
+    reads = ["TN50AK4747", "TN50AK4767"]
+    result = pick_plate_consensus(reads, min_count=2)
+    assert result in {"TN50AK4747", "TN50AK4767"}
+
+
+def test_plates_likely_same_vehicle_merges_scrambled_reads() -> None:
+    assert plates_likely_same_vehicle("TN50AK4767", "TN47AK5047")
+    assert plates_likely_same_vehicle("TN50AK4747", "TN50AK4767")

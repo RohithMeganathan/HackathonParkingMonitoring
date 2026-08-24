@@ -53,8 +53,9 @@ class LiveMonitoringService:
     """
 
     _plate_buffer: list[str] = []
-    _PLATE_BUFFER_SIZE = 6
-    _PLATE_CONSENSUS = 3
+    _PLATE_BUFFER_SIZE = 4
+    _PLATE_CONSENSUS = 2
+    _ALERT_MIN_OCR_CONFIDENCE = 0.65
 
     def __init__(self, db: Session) -> None:
         self.db = db
@@ -169,6 +170,38 @@ class LiveMonitoringService:
                 image_url=image_url,
             )
 
+        if ocr_confidence < self._ALERT_MIN_OCR_CONFIDENCE:
+            logger.info(
+                "Plate %s OCR %.1f%% below alert minimum %.0f%% — skipping alert",
+                plate_number,
+                ocr_confidence * 100,
+                self._ALERT_MIN_OCR_CONFIDENCE * 100,
+            )
+            self._broadcast_frame_update(image_url, w, h, vehicle_detected=True)
+            live_hub.broadcast_threadsafe(
+                build_vehicle_event(
+                    "vehicle_detected",
+                    plate_number=plate_number,
+                    confidence=ocr_confidence,
+                    vehicle_confidence=vehicle_confidence,
+                    zone=CAMERA_LABEL,
+                    vehicle_type=vehicle_type,
+                    image_url=image_url,
+                    bounding_box=bounding_box,
+                    frame_width=w,
+                    frame_height=h,
+                    authorized=None,
+                )
+            )
+            self._broadcast_camera_status()
+            return LiveProcessResult(
+                ok=True,
+                message="Plate read but OCR confidence too low for alert",
+                plate_number=plate_number,
+                vehicles_found=len(vehicles),
+                image_url=image_url,
+            )
+
         self._broadcast_frame_update(image_url, w, h, vehicle_detected=True)
         result = self.pipeline.process_frame(
             frame,
@@ -204,21 +237,20 @@ class LiveMonitoringService:
         consensus = pick_plate_consensus(self._plate_buffer, min_count=self._PLATE_CONSENSUS)
         if consensus:
             logger.info(
-                "Plate consensus reached plate=%s from %s recent reads (last=%s conf=%.2f)",
+                "Plate confirmed plate=%s conf=%.2f",
                 consensus,
-                len(self._plate_buffer),
-                candidate,
                 ocr_confidence,
             )
             self._plate_buffer.clear()
             return consensus
 
-        logger.info(
-            "Plate read %s — waiting for %s stable reads (buffer=%s)",
-            candidate,
-            self._PLATE_CONSENSUS,
-            self._plate_buffer,
-        )
+        if is_plausible_plate_number(candidate):
+            logger.info(
+                "Plate read %s — waiting for %s stable reads (buffer=%s)",
+                candidate,
+                self._PLATE_CONSENSUS,
+                self._plate_buffer,
+            )
         return None
 
     def _detect_vehicles(self, frame: np.ndarray) -> list:

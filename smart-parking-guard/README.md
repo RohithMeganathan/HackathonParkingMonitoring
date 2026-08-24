@@ -211,7 +211,7 @@ LIVE_INTERVAL_SECONDS=5
 1. YOLO finds a **vehicle** anywhere in the camera frame (confidence ≥ threshold).
 2. Plate YOLO searches **inside the vehicle box only**.
 3. EasyOCR reads the plate crop (upscaled for phone cameras).
-4. The same plate must appear on **2 consecutive scans** before an alert is created.
+4. The same plate must appear on **2 consecutive scans** before an alert is created (better accuracy).
 5. Plate must match Indian format (e.g. `TN01AB1234`).
 
 ### Admin login (mobile app)

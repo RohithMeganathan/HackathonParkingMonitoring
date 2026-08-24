@@ -10,6 +10,7 @@ import numpy as np
 from app.ai.errors import ModelNotAvailableError
 from app.core.logging import get_logger
 from app.utils.plate import (
+    assemble_indian_two_line,
     is_plausible_plate_number,
     normalize_plate_from_ocr,
     normalize_plate_number,
@@ -108,7 +109,7 @@ class OCRService:
         h, w = frame.shape[:2]
 
         # Upscale small crops — phone cameras often produce tiny plate ROIs.
-        min_width = 520
+        min_width = 640
         if w < min_width:
             scale = min_width / max(w, 1)
             frame = cv2.resize(
@@ -183,6 +184,78 @@ class OCRService:
             raw_text=raw_joined,
         )
 
+    def _read_two_line_bands(self, image: np.ndarray) -> list[OCRResult]:
+        """
+        Indian plates use two lines (e.g. TN 50 / AK 4747).
+
+        OCR each band separately, then merge — reduces digit scramble.
+        """
+        h, w = image.shape[:2]
+        if h < 32 or w < 40:
+            return []
+
+        overlap = max(6, h // 6)
+        mid = h // 2
+        top_band = image[0 : mid + overlap, :]
+        bottom_band = image[max(0, mid - overlap) : h, :]
+        bands = (top_band, bottom_band)
+
+        line_fragments: list[tuple[str, float, int]] = []
+        for band_idx, band in enumerate(bands):
+            if band.size == 0:
+                continue
+            processed = self.preprocess_plate(band)
+            try:
+                ranked = self._readtext_on_image(processed)
+            except Exception:  # noqa: BLE001
+                continue
+            for text, conf in ranked[:3]:
+                clean = str(text).strip()
+                if clean:
+                    line_fragments.append((clean, conf, band_idx))
+
+        if len(line_fragments) < 2:
+            return []
+
+        results: list[OCRResult] = []
+        seen: set[str] = set()
+
+        tops = [(t, c) for t, c, idx in line_fragments if idx == 0]
+        bottoms = [(t, c) for t, c, idx in line_fragments if idx == 1]
+        for top, conf_top in tops:
+            for bottom, conf_bottom in bottoms:
+                assembled = assemble_indian_two_line(top, bottom)
+                if assembled and assembled not in seen:
+                    seen.add(assembled)
+                    results.append(
+                        OCRResult(
+                            plate_text=f"{top} {bottom}".upper(),
+                            normalized_text=assembled,
+                            confidence=(conf_top + conf_bottom) / 2.0,
+                            raw_text=f"{top} {bottom}",
+                        )
+                    )
+
+        for i, (line_a, conf_a, idx_a) in enumerate(line_fragments):
+            for line_b, conf_b, idx_b in line_fragments[i + 1 :]:
+                if idx_a == idx_b:
+                    continue
+                top_line, bottom_line = (line_a, line_b) if idx_a < idx_b else (line_b, line_a)
+                for raw in (f"{top_line} {bottom_line}", f"{bottom_line} {top_line}"):
+                    norm = normalize_plate_from_ocr(raw)
+                    if norm in seen or not is_plausible_plate_number(norm):
+                        continue
+                    seen.add(norm)
+                    results.append(
+                        OCRResult(
+                            plate_text=raw.upper().strip(),
+                            normalized_text=norm,
+                            confidence=(conf_a + conf_b) / 2.0,
+                            raw_text=raw,
+                        )
+                    )
+        return results
+
     def read_plate(self, image: np.ndarray) -> OCRResult:
         """
         OCR a license-plate image crop.
@@ -207,6 +280,8 @@ class OCRService:
             if result is not None and result.plate_text:
                 candidates.append(result)
 
+        candidates.extend(self._read_two_line_bands(image))
+
         if not candidates:
             logger.info("OCR: no text detected on plate crop")
             return OCRResult(
@@ -229,6 +304,7 @@ class OCRService:
                     item
                     for item in plausible
                     if plates_are_ocr_variants(item.normalized_text, consensus)
+                    or item.normalized_text == consensus
                 ]
                 chosen_base = max(
                     variant_items or plausible,
@@ -241,7 +317,9 @@ class OCRService:
                     raw_text=chosen_base.raw_text,
                 )
             else:
-                chosen = max(plausible, key=lambda item: item.confidence)
+                # Prefer two-line assembled reads over scrambled single-pass OCR.
+                two_line = [item for item in plausible if " " in (item.raw_text or "")]
+                chosen = max(two_line or plausible, key=lambda item: item.confidence)
         else:
             chosen = max(candidates, key=lambda item: item.confidence)
 

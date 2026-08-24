@@ -12,7 +12,7 @@ from app.models.detection import Detection
 from app.repositories.alert_repository import AlertRepository
 from app.repositories.detection_repository import DetectionRepository
 from app.services.cooldown_service import CooldownService, as_utc
-from app.utils.plate import plates_are_ocr_variants
+from app.utils.plate import plates_are_ocr_variants, plates_likely_same_vehicle
 from app.websocket.hub import build_alert_status_event, live_hub
 
 logger = get_logger(__name__)
@@ -90,7 +90,7 @@ class AlertService:
     def _find_similar_open_alert(self, plate_number: str) -> Alert | None:
         """Treat noisy OCR variants of the same plate as one parked vehicle."""
         for alert in self.repo.list_open():
-            if plates_are_ocr_variants(alert.plate_number, plate_number):
+            if plates_likely_same_vehicle(alert.plate_number, plate_number):
                 return alert
         return None
 
@@ -100,6 +100,20 @@ class AlertService:
         detection: Detection,
         moment: datetime,
     ) -> Alert:
+        if (
+            detection.plate_number != alert.plate_number
+            and plates_are_ocr_variants(alert.plate_number, detection.plate_number)
+        ):
+            logger.info(
+                "Updating alert plate %s -> %s alert_id=%s (newer OCR read)",
+                alert.plate_number,
+                detection.plate_number,
+                alert.id,
+            )
+            alert.plate_number = detection.plate_number
+        elif detection.plate_number != alert.plate_number:
+            alert.plate_number = detection.plate_number
+
         alert.detection_id = detection.id
         if detection.image_media_id is not None:
             alert.image_media_id = detection.image_media_id
@@ -138,7 +152,7 @@ class AlertService:
             for row in open_rows:
                 placed = False
                 for cluster in clusters:
-                    if plates_are_ocr_variants(cluster[0].plate_number, row.plate_number):
+                    if plates_likely_same_vehicle(cluster[0].plate_number, row.plate_number):
                         cluster.append(row)
                         placed = True
                         break

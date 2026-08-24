@@ -88,7 +88,7 @@ class OCRApplicationService:
                     result = ocr.read_plate(frame)
                     readings.append(self._reading_payload(result, plate=None, crop_b64=None))
             elif use_vehicle_rois and vehicles:
-                plates = self._heuristic_plate_regions(frame, vehicles, max_bands=1)
+                plates = self._heuristic_plate_regions(frame, vehicles, max_bands=2)
                 logger.info(
                     "Plate YOLO found nothing — trying OCR on %s rear plate band(s)",
                     len(plates),
@@ -111,8 +111,8 @@ class OCRApplicationService:
                 if not is_heuristic and plate.confidence < min_conf:
                     continue
                 x1, y1, x2, y2 = plate.bbox
-                pad_x = max(12, int((x2 - x1) * 0.18))
-                pad_y = max(10, int((y2 - y1) * 0.25))
+                pad_x = max(14, int((x2 - x1) * 0.22))
+                pad_y = max(12, int((y2 - y1) * 0.28))
                 px1, py1 = max(0, x1 - pad_x), max(0, y1 - pad_y)
                 px2, py2 = min(w, x2 + pad_x), min(h, y2 + pad_y)
                 crop = frame[py1:py2, px1:px2]

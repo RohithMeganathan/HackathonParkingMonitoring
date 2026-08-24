@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.logging import get_logger
 from app.models.vehicle import Vehicle
 from app.repositories.vehicle_repository import VehicleRepository
-from app.utils.plate import normalize_plate_number
+from app.utils.plate import is_plausible_plate_number, normalize_plate_number, plates_are_ocr_variants, plates_likely_same_vehicle
 
 logger = get_logger(__name__)
 
@@ -73,6 +73,17 @@ class AuthorizationService:
 
         vehicle = self.repo.get_by_plate(normalized)
         if vehicle is None:
+            vehicle = self._match_authorized_ocr_variant(normalized)
+            if vehicle is not None:
+                logger.info(
+                    "Authorization OCR variant match read=%s registered=%s owner=%s",
+                    normalized,
+                    vehicle.plate_number,
+                    vehicle.owner_name,
+                )
+                normalized = vehicle.plate_number
+
+        if vehicle is None:
             result = AuthorizationResult(
                 plate_number=normalized,
                 authorized=False,
@@ -106,3 +117,20 @@ class AuthorizationService:
             vehicle.owner_name,
         )
         return result
+
+    def _match_authorized_ocr_variant(self, normalized: str) -> Vehicle | None:
+        """
+        Match a noisy OCR read to a registered authorized plate.
+
+        Example: OCR reads TN50AK4647 but registry has TN50AK4747 → authorized.
+        """
+        if not is_plausible_plate_number(normalized):
+            return None
+
+        candidates, _ = self.repo.list(authorized=True, limit=500)
+        for vehicle in candidates:
+            if plates_are_ocr_variants(normalized, vehicle.plate_number):
+                return vehicle
+            if plates_likely_same_vehicle(normalized, vehicle.plate_number):
+                return vehicle
+        return None

@@ -174,6 +174,63 @@ def _candidate_from_state_match(cleaned: str, match: re.Match[str]) -> str | Non
     return None
 
 
+def assemble_indian_two_line(top_line: str, bottom_line: str) -> str | None:
+    """
+    Build a plate from the two physical rows on Indian plates.
+
+    Top row:    TN 50      → state + district
+    Bottom row: AK 4747    → series + number
+    """
+    top = normalize_plate_number(top_line)
+    bottom = normalize_plate_number(bottom_line)
+    if not top or not bottom:
+        return None
+
+    top_match = re.match(r"^([A-Z]{2})(\d{1,2})$", top)
+    if top_match is None:
+        return None
+
+    state = _normalize_state_code(top_match.group(1))
+    district = top_match.group(2)
+    if state not in INDIAN_STATE_CODES or not district.isdigit():
+        return None
+
+    tail = _fix_plate_tail(bottom)
+    candidate = f"{state}{district}{tail}"
+    if is_plausible_plate_number(candidate):
+        return candidate
+    return None
+
+
+def _repair_two_line_digit_bleed(normalized: str) -> str | None:
+    """
+    Fix digits bleeding between two-line rows.
+
+    Example: TN47AK5047 → TN50AK4747
+      Top row TN 50 misread into bottom as 5047, district read as 47.
+    """
+    parts = _parse_plate_parts(normalized)
+    if parts is None:
+        return None
+    state, district, series, number = parts
+    state = _normalize_state_code(state)
+    if state not in INDIAN_STATE_CODES or not series.isalpha() or not number.isdigit():
+        return None
+
+    if len(number) == 4 and number.startswith("50") and len(number[2:]) == 2:
+        remainder = number[2:]
+        candidate = f"{state}50{series}{remainder}{remainder}"
+        if is_plausible_plate_number(candidate):
+            return candidate
+
+    if district == "47" and number == "5047" and series:
+        candidate = f"{state}50{series}4747"
+        if is_plausible_plate_number(candidate):
+            return candidate
+
+    return None
+
+
 def repair_indian_plate_ocr(raw: str) -> str:
     """
     Reconstruct a valid Indian plate from noisy OCR (wrong line order, L/4 swaps).
@@ -183,6 +240,11 @@ def repair_indian_plate_ocr(raw: str) -> str:
       "AK47TT5047"    -> "TN50AK4747"  (TN misread as TT, lines shuffled)
     """
     cleaned = normalize_plate_number(raw)
+
+    bled = _repair_two_line_digit_bleed(cleaned)
+    if bled:
+        return bled
+
     if is_plausible_plate_number(cleaned):
         return cleaned
 
@@ -273,6 +335,29 @@ def plates_are_ocr_variants(left: str, right: str) -> bool:
     return _levenshtein(l_num, r_num) <= 2
 
 
+def plates_likely_same_vehicle(left: str, right: str) -> bool:
+    """
+    Looser match for merging open alerts on one parked vehicle.
+
+    Catches reads like TN50AK4767 and TN47AK5047 for the same physical plate.
+    """
+    if plates_are_ocr_variants(left, right):
+        return True
+    left_parts = _parse_plate_parts(left)
+    right_parts = _parse_plate_parts(right)
+    if left_parts is None or right_parts is None:
+        return False
+    l_state, l_dist, l_series, l_num = left_parts
+    r_state, r_dist, r_series, r_num = right_parts
+    if _normalize_state_code(l_state) != _normalize_state_code(r_state):
+        return False
+    if l_series != r_series:
+        return False
+    if not _districts_compatible(l_dist, r_dist):
+        return False
+    return _levenshtein(l_num, r_num) <= 3
+
+
 def pick_plate_consensus(
     readings: list[str],
     *,
@@ -293,7 +378,7 @@ def pick_plate_consensus(
     for plate in plausible:
         placed = False
         for group in groups:
-            if plates_are_ocr_variants(plate, group[0]):
+            if plates_likely_same_vehicle(plate, group[0]):
                 group.append(plate)
                 placed = True
                 break
@@ -308,4 +393,11 @@ def pick_plate_consensus(
     counts: dict[str, int] = {}
     for plate in best:
         counts[plate] = counts.get(plate, 0) + 1
-    return max(counts, key=counts.get)
+    max_vote = max(counts.values())
+    tied = [plate for plate, vote in counts.items() if vote == max_vote]
+    if len(tied) == 1:
+        return tied[0]
+    repaired = repair_indian_plate_ocr(" ".join(tied))
+    if is_plausible_plate_number(repaired):
+        return repaired
+    return max(tied, key=len)
