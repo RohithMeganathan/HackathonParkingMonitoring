@@ -210,3 +210,102 @@ def normalize_plate_from_ocr(raw: str) -> str:
     if is_plausible_plate_number(cleaned):
         return cleaned
     return repaired or cleaned
+
+
+# District digits that OCR often swaps on small/blurry plates (5↔7, 0↔7, etc.).
+_DISTRICT_OCR_VARIANTS = frozenset(
+    {
+        ("47", "50"),
+        ("50", "47"),
+        ("07", "50"),
+        ("50", "07"),
+        ("17", "50"),
+        ("50", "17"),
+    }
+)
+
+
+def _levenshtein(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, start=1):
+        curr = [i]
+        for j, cb in enumerate(b, start=1):
+            cost = 0 if ca == cb else 1
+            curr.append(min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost))
+        prev = curr
+    return prev[-1]
+
+
+def _districts_compatible(left: str, right: str) -> bool:
+    if left == right:
+        return True
+    if (left, right) in _DISTRICT_OCR_VARIANTS:
+        return True
+    return _levenshtein(left, right) <= 1
+
+
+def plates_are_ocr_variants(left: str, right: str) -> bool:
+    """
+    True when two reads likely describe the same physical plate.
+
+    Handles digit noise on the district + tail while keeping state/series stable.
+    """
+    if left == right:
+        return True
+    left_parts = _parse_plate_parts(left)
+    right_parts = _parse_plate_parts(right)
+    if left_parts is None or right_parts is None:
+        return False
+    l_state, l_dist, l_series, l_num = left_parts
+    r_state, r_dist, r_series, r_num = right_parts
+    if _normalize_state_code(l_state) != _normalize_state_code(r_state):
+        return False
+    if l_series != r_series:
+        return False
+    if not _districts_compatible(l_dist, r_dist):
+        return False
+    return _levenshtein(l_num, r_num) <= 2
+
+
+def pick_plate_consensus(
+    readings: list[str],
+    *,
+    min_count: int = 3,
+) -> str | None:
+    """
+    Pick the most common plate among noisy OCR frames.
+
+    Groups similar reads (TN50AK4747 vs TN47AK4750) and returns the exact
+    string that appears most often inside the winning group.
+    """
+    plausible = [normalize_plate_from_ocr(item) for item in readings]
+    plausible = [item for item in plausible if is_plausible_plate_number(item)]
+    if not plausible:
+        return None
+
+    groups: list[list[str]] = []
+    for plate in plausible:
+        placed = False
+        for group in groups:
+            if plates_are_ocr_variants(plate, group[0]):
+                group.append(plate)
+                placed = True
+                break
+        if not placed:
+            groups.append([plate])
+
+    groups.sort(key=len, reverse=True)
+    best = groups[0]
+    if len(best) < min_count:
+        return None
+
+    counts: dict[str, int] = {}
+    for plate in best:
+        counts[plate] = counts.get(plate, 0) + 1
+    return max(counts, key=counts.get)

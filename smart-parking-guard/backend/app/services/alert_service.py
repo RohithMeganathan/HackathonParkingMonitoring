@@ -12,6 +12,7 @@ from app.models.detection import Detection
 from app.repositories.alert_repository import AlertRepository
 from app.repositories.detection_repository import DetectionRepository
 from app.services.cooldown_service import CooldownService, as_utc
+from app.utils.plate import plates_are_ocr_variants
 from app.websocket.hub import build_alert_status_event, live_hub
 
 logger = get_logger(__name__)
@@ -48,8 +49,17 @@ class AlertService:
 
         if not force:
             open_alert = self.repo.latest_open_for_plate(detection.plate_number)
+            if open_alert is None:
+                open_alert = self._find_similar_open_alert(detection.plate_number)
             if open_alert is not None:
                 updated = self._refresh_open_incident(open_alert, detection, moment)
+                if updated.plate_number != detection.plate_number:
+                    logger.info(
+                        "Merged OCR variant plate=%s into open alert plate=%s id=%s",
+                        detection.plate_number,
+                        updated.plate_number,
+                        updated.id,
+                    )
                 return updated, False, 0.0
 
             in_cooldown, _latest, remaining = self.cooldown.is_in_cooldown(
@@ -76,6 +86,13 @@ class AlertService:
             created.detection_id,
         )
         return created, True, 0.0
+
+    def _find_similar_open_alert(self, plate_number: str) -> Alert | None:
+        """Treat noisy OCR variants of the same plate as one parked vehicle."""
+        for alert in self.repo.list_open():
+            if plates_are_ocr_variants(alert.plate_number, plate_number):
+                return alert
+        return None
 
     def _refresh_open_incident(
         self,
@@ -110,17 +127,27 @@ class AlertService:
         """
         moment = now or datetime.now(timezone.utc)
         if plate_number:
-            groups = {plate_number: self.repo.list_open_for_plate(plate_number)}
+            rows = self.repo.list_open_for_plate(plate_number)
+            group_rows = [rows] if len(rows) >= 2 else []
         else:
-            grouped: dict[str, list[Alert]] = {}
-            for row in self.repo.list_open():
-                grouped.setdefault(row.plate_number, []).append(row)
-            groups = grouped
+            open_rows = sorted(
+                self.repo.list_open(),
+                key=lambda row: as_utc(row.created_at or row.last_seen_at or moment),
+            )
+            clusters: list[list[Alert]] = []
+            for row in open_rows:
+                placed = False
+                for cluster in clusters:
+                    if plates_are_ocr_variants(cluster[0].plate_number, row.plate_number):
+                        cluster.append(row)
+                        placed = True
+                        break
+                if not placed:
+                    clusters.append([row])
+            group_rows = [cluster for cluster in clusters if len(cluster) >= 2]
 
         collapsed = 0
-        for plate, rows in groups.items():
-            if len(rows) < 2:
-                continue
+        for rows in group_rows:
             keeper = rows[0]
             extras = rows[1:]
             newest = extras[-1]
@@ -147,7 +174,7 @@ class AlertService:
             logger.info(
                 "Collapsed %s duplicate open alerts plate=%s keeper_id=%s sightings=%s",
                 len(extras),
-                plate,
+                keeper.plate_number,
                 keeper.id,
                 keeper.sighting_count,
             )

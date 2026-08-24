@@ -17,6 +17,9 @@ from app.services.media_service import MediaService
 logger = get_logger(__name__)
 
 _SAFE_PLATE = re.compile(r"[^A-Z0-9]+")
+PLATE_EVIDENCE_MIN_WIDTH = 520
+PLATE_CROP_PADDING = 0.22
+EVIDENCE_JPEG_QUALITY = 92
 
 
 @dataclass(slots=True)
@@ -67,7 +70,7 @@ class EvidenceService:
 
         plate_media_id: int | None = None
         if plate_bbox is not None:
-            crop = self._crop(frame, plate_bbox)
+            crop = self._crop_plate_evidence(frame, plate_bbox)
             if crop is not None:
                 plate_media = self._save_image(crop, file_name=f"{prefix}_plate.jpg")
                 plate_media_id = plate_media.id
@@ -108,10 +111,33 @@ class EvidenceService:
 
     @staticmethod
     def _encode_jpeg(image: np.ndarray) -> bytes:
-        ok, encoded = cv2.imencode(".jpg", image)
+        ok, encoded = cv2.imencode(
+            ".jpg",
+            image,
+            [int(cv2.IMWRITE_JPEG_QUALITY), EVIDENCE_JPEG_QUALITY],
+        )
         if not ok:
             raise OSError("Failed to encode evidence image")
         return encoded.tobytes()
+
+    @staticmethod
+    def _crop_plate_evidence(
+        frame: np.ndarray,
+        bbox: tuple[int, int, int, int],
+    ) -> np.ndarray | None:
+        """Crop plate region with generous padding and upscale for readable evidence."""
+        crop = EvidenceService._crop(frame, bbox, padding=PLATE_CROP_PADDING)
+        if crop is None:
+            return None
+        h, w = crop.shape[:2]
+        if w < PLATE_EVIDENCE_MIN_WIDTH:
+            scale = PLATE_EVIDENCE_MIN_WIDTH / max(w, 1)
+            crop = cv2.resize(
+                crop,
+                (int(w * scale), int(h * scale)),
+                interpolation=cv2.INTER_CUBIC,
+            )
+        return crop
 
     @staticmethod
     def _crop(

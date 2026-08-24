@@ -16,7 +16,12 @@ from app.services.evidence_service import EvidenceService
 from app.services.ocr_app_service import OCRApplicationService
 from app.services.unauthorized_pipeline_service import UnauthorizedPipelineService
 from app.utils.geometry import pixel_bbox_to_normalized
-from app.utils.plate import is_plausible_plate_number, normalize_plate_from_ocr, normalize_plate_number
+from app.utils.plate import (
+    is_plausible_plate_number,
+    normalize_plate_from_ocr,
+    normalize_plate_number,
+    pick_plate_consensus,
+)
 from app.websocket.hub import (
     build_camera_status_event,
     build_frame_update_event,
@@ -48,8 +53,8 @@ class LiveMonitoringService:
     """
 
     _plate_buffer: list[str] = []
-    _PLATE_BUFFER_SIZE = 3
-    _PLATE_CONSENSUS = 2
+    _PLATE_BUFFER_SIZE = 6
+    _PLATE_CONSENSUS = 3
 
     def __init__(self, db: Session) -> None:
         self.db = db
@@ -191,15 +196,29 @@ class LiveMonitoringService:
         )
 
     def _confirm_plate_reading(self, candidate: str, *, ocr_confidence: float = 0.0) -> str | None:
-        """Require the same plate on consecutive frames before alerting."""
-        if ocr_confidence >= 0.72 and is_plausible_plate_number(candidate):
-            self._plate_buffer.clear()
-            return candidate
+        """Require stable reads across multiple frames before alerting."""
         self._plate_buffer.append(candidate)
         if len(self._plate_buffer) > self._PLATE_BUFFER_SIZE:
             self._plate_buffer.pop(0)
-        if self._plate_buffer.count(candidate) >= self._PLATE_CONSENSUS:
-            return candidate
+
+        consensus = pick_plate_consensus(self._plate_buffer, min_count=self._PLATE_CONSENSUS)
+        if consensus:
+            logger.info(
+                "Plate consensus reached plate=%s from %s recent reads (last=%s conf=%.2f)",
+                consensus,
+                len(self._plate_buffer),
+                candidate,
+                ocr_confidence,
+            )
+            self._plate_buffer.clear()
+            return consensus
+
+        logger.info(
+            "Plate read %s — waiting for %s stable reads (buffer=%s)",
+            candidate,
+            self._PLATE_CONSENSUS,
+            self._plate_buffer,
+        )
         return None
 
     def _detect_vehicles(self, frame: np.ndarray) -> list:

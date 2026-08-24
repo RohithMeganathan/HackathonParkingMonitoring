@@ -9,7 +9,13 @@ import numpy as np
 
 from app.ai.errors import ModelNotAvailableError
 from app.core.logging import get_logger
-from app.utils.plate import normalize_plate_from_ocr, normalize_plate_number
+from app.utils.plate import (
+    is_plausible_plate_number,
+    normalize_plate_from_ocr,
+    normalize_plate_number,
+    pick_plate_consensus,
+    plates_are_ocr_variants,
+)
 
 logger = get_logger(__name__)
 
@@ -102,7 +108,7 @@ class OCRService:
         h, w = frame.shape[:2]
 
         # Upscale small crops — phone cameras often produce tiny plate ROIs.
-        min_width = 400
+        min_width = 520
         if w < min_width:
             scale = min_width / max(w, 1)
             frame = cv2.resize(
@@ -117,12 +123,65 @@ class OCRService:
             gray = frame
 
         denoised = cv2.bilateralFilter(gray, d=9, sigmaColor=75, sigmaSpace=75)
-        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
         contrasted = clahe.apply(denoised)
 
         blur = cv2.GaussianBlur(contrasted, (0, 0), sigmaX=1.0)
-        sharpened = cv2.addWeighted(contrasted, 1.5, blur, -0.5, 0)
+        sharpened = cv2.addWeighted(contrasted, 1.6, blur, -0.6, 0)
         return sharpened
+
+    def _preprocess_variants(self, image: np.ndarray) -> list[np.ndarray]:
+        """Return multiple preprocessed views to reduce single-pass OCR noise."""
+        base = self.preprocess_plate(image)
+        _, otsu = cv2.threshold(base, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        adaptive = cv2.adaptiveThreshold(
+            base,
+            255,
+            cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+            cv2.THRESH_BINARY,
+            31,
+            8,
+        )
+        inverted = cv2.bitwise_not(base)
+        return [base, otsu, adaptive, inverted]
+
+    def _readtext_on_image(self, processed: np.ndarray) -> list[tuple[str, float]]:
+        assert self._reader is not None
+        results = self._reader.readtext(
+            processed,
+            detail=1,
+            paragraph=False,
+            allowlist="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+        )
+        ranked = sorted(results, key=lambda item: float(item[2]), reverse=True)
+        return [(str(item[1]).strip(), float(item[2])) for item in ranked if str(item[1]).strip()]
+
+    def _result_from_fragments(
+        self,
+        ranked: list[tuple[str, float]],
+    ) -> OCRResult | None:
+        if not ranked:
+            return None
+
+        best_text, best_conf = ranked[0]
+        raw_joined = " ".join(text for text, _ in ranked)
+        joined_norm = normalize_plate_number(raw_joined)
+        best_norm = normalize_plate_number(best_text)
+        chosen_raw = raw_joined if len(joined_norm) > len(best_norm) else best_text
+        chosen_norm = normalize_plate_from_ocr(chosen_raw)
+
+        if chosen_raw == raw_joined and len(ranked) > 1:
+            weights = [max(len(text), 1) for text, _ in ranked]
+            confs = [conf for _, conf in ranked]
+            total_w = sum(weights) or 1
+            best_conf = sum(c * w for c, w in zip(confs, weights)) / total_w
+
+        return OCRResult(
+            plate_text=chosen_raw.upper().strip(),
+            normalized_text=chosen_norm,
+            confidence=best_conf,
+            raw_text=raw_joined,
+        )
 
     def read_plate(self, image: np.ndarray) -> OCRResult:
         """
@@ -137,21 +196,18 @@ class OCRService:
             self.load()
         assert self._reader is not None
 
-        processed = self.preprocess_plate(image)
+        candidates: list[OCRResult] = []
+        for processed in self._preprocess_variants(image):
+            try:
+                ranked = self._readtext_on_image(processed)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("EasyOCR pass failed: %s", exc)
+                continue
+            result = self._result_from_fragments(ranked)
+            if result is not None and result.plate_text:
+                candidates.append(result)
 
-        try:
-            # detail=1 -> list of (bbox, text, confidence)
-            results = self._reader.readtext(
-                processed,
-                detail=1,
-                paragraph=False,
-                allowlist="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.exception("EasyOCR read failed")
-            raise RuntimeError(f"OCR failure: {exc}") from exc
-
-        if not results:
+        if not candidates:
             logger.info("OCR: no text detected on plate crop")
             return OCRResult(
                 plate_text="",
@@ -160,35 +216,40 @@ class OCRService:
                 raw_text="",
             )
 
-        # Prefer the highest-confidence fragment; also join all for raw.
-        ranked = sorted(results, key=lambda item: float(item[2]), reverse=True)
-        best_text = str(ranked[0][1]).strip()
-        best_conf = float(ranked[0][2])
-        raw_joined = " ".join(str(item[1]).strip() for item in ranked if str(item[1]).strip())
+        plausible = [
+            item
+            for item in candidates
+            if is_plausible_plate_number(item.normalized_text)
+        ]
+        if plausible:
+            normalized_reads = [item.normalized_text for item in plausible]
+            consensus = pick_plate_consensus(normalized_reads, min_count=2)
+            if consensus:
+                variant_items = [
+                    item
+                    for item in plausible
+                    if plates_are_ocr_variants(item.normalized_text, consensus)
+                ]
+                chosen_base = max(
+                    variant_items or plausible,
+                    key=lambda item: item.confidence,
+                )
+                chosen = OCRResult(
+                    plate_text=consensus,
+                    normalized_text=consensus,
+                    confidence=chosen_base.confidence,
+                    raw_text=chosen_base.raw_text,
+                )
+            else:
+                chosen = max(plausible, key=lambda item: item.confidence)
+        else:
+            chosen = max(candidates, key=lambda item: item.confidence)
 
-        # If joining yields a more complete-looking plate, use it when confidences are close.
-        joined_norm = normalize_plate_number(raw_joined)
-        best_norm = normalize_plate_number(best_text)
-        chosen_raw = raw_joined if len(joined_norm) > len(best_norm) else best_text
-        chosen_norm = normalize_plate_from_ocr(chosen_raw)
-
-        # Confidence: average of fragments that contributed, weighted by length when joining.
-        if chosen_raw == raw_joined and len(ranked) > 1:
-            weights = [max(len(str(t).strip()), 1) for _, t, _ in ranked]
-            confs = [float(c) for _, _, c in ranked]
-            total_w = sum(weights) or 1
-            best_conf = sum(c * w for c, w in zip(confs, weights)) / total_w
-
-        result = OCRResult(
-            plate_text=chosen_raw.upper().strip(),
-            normalized_text=chosen_norm,
-            confidence=best_conf,
-            raw_text=raw_joined,
-        )
         logger.info(
-            "OCR result text=%s normalized=%s confidence=%.3f",
-            result.plate_text,
-            result.normalized_text,
-            result.confidence,
+            "OCR result text=%s normalized=%s confidence=%.3f passes=%s",
+            chosen.plate_text,
+            chosen.normalized_text,
+            chosen.confidence,
+            len(candidates),
         )
-        return result
+        return chosen

@@ -56,17 +56,6 @@ export const AlertDetailsScreen: React.FC = () => {
   return (
     <ScreenContainer edges={['left', 'right']}>
       <ScrollView contentContainerStyle={styles.scroll}>
-        <View style={styles.titleRow}>
-          <Icon
-            name={alert.status === 'active' ? 'alert-decagram' : 'shield-check-outline'}
-            size={20}
-            color={alert.status === 'active' ? colors.dangerText : colors.successText}
-          />
-          <Text style={[styles.title, { color: alert.status === 'active' ? colors.dangerText : colors.textPrimary }]}>
-            {statusMeta.label}
-          </Text>
-        </View>
-
         <View style={styles.imageWrap}>
           {alert.imageUrl ? (
             <Image source={{ uri: alert.imageUrl }} style={styles.image} resizeMode="cover" />
@@ -77,15 +66,6 @@ export const AlertDetailsScreen: React.FC = () => {
             </View>
           )}
         </View>
-
-        {alert.plateImageUrl && (
-          <View style={styles.plateImageWrap}>
-            <Image source={{ uri: alert.plateImageUrl }} style={styles.plateImage} resizeMode="cover" />
-            <View style={styles.plateImageBadge}>
-              <Text style={styles.plateImageBadgeText}>LICENSE PLATE CROP</Text>
-            </View>
-          </View>
-        )}
 
         <View style={styles.card}>
           <View style={styles.fieldRow}>
@@ -179,8 +159,6 @@ export const AlertDetailsScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   scroll: { padding: spacing.lg, paddingBottom: spacing.xxxl },
-  titleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.lg },
-  title: { ...typography.title, marginLeft: spacing.sm, letterSpacing: 0.3 },
   imageWrap: {
     width: '100%', aspectRatio: 16 / 10, borderRadius: radius.lg, overflow: 'hidden',
     backgroundColor: colors.surfaceCard, borderWidth: 1, borderColor: colors.border, ...elevation.card,
@@ -188,16 +166,6 @@ const styles = StyleSheet.create({
   image: { width: '100%', height: '100%' },
   imagePlaceholder: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   imagePlaceholderText: { ...typography.caption, color: colors.textTertiary, marginTop: spacing.sm },
-  plateImageWrap: {
-    marginTop: spacing.md, width: '60%', aspectRatio: 3, borderRadius: radius.md, overflow: 'hidden',
-    borderWidth: 1, borderColor: colors.border,
-  },
-  plateImage: { width: '100%', height: '100%' },
-  plateImageBadge: {
-    position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: colors.overlay,
-    paddingVertical: 4, alignItems: 'center',
-  },
-  plateImageBadgeText: { ...typography.overline, color: '#fff', fontSize: 9 },
   card: {
     marginTop: spacing.lg, backgroundColor: colors.surfaceCard, borderRadius: radius.lg,
     borderWidth: 1, borderColor: colors.border, padding: spacing.lg, ...elevation.card,

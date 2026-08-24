@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Parking Guard — Team RDX</title>
+  <style>
+    :root {
+      --bg: #0d1b2a;
+      --card: #142b45;
+      --accent: #00e5b0;
+      --blue: #3b82f6;
+      --orange: #ff6b35;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      overflow: hidden;
+      height: 100vh;
+    }
+    .deck { height: 100vh; position: relative; }
+    .slide {
+      display: none;
+      height: 100vh;
+      padding: 3rem 4rem;
+      flex-direction: column;
+      justify-content: center;
+      animation: fadeIn 0.4s ease;
+    }
+    .slide.active { display: flex; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+    .accent-bar { height: 4px; width: 80px; background: var(--accent); margin-bottom: 1.5rem; }
+    h1 { font-size: 3.2rem; font-weight: 800; line-height: 1.1; margin-bottom: 0.5rem; }
+    h2 { font-size: 2.4rem; font-weight: 700; margin-bottom: 0.75rem; color: var(--accent); }
+    h3 { font-size: 1.3rem; color: var(--muted); font-weight: 400; margin-bottom: 2rem; }
+    p, li { font-size: 1.25rem; line-height: 1.7; color: var(--text); }
+    ul { list-style: none; margin-top: 1rem; }
+    ul li::before { content: "▸ "; color: var(--accent); font-weight: bold; }
+    ul li { margin-bottom: 0.6rem; }
+    .tag {
+      display: inline-block;
+      background: var(--card);
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      padding: 0.4rem 1rem;
+      border-radius: 999px;
+      font-size: 1rem;
+      font-weight: 700;
+      margin-top: 1.5rem;
+      letter-spacing: 0.05em;
+    }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.5rem; margin-top: 2rem; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1.5rem; margin-top: 2rem; }
+    .card {
+      background: var(--card);
+      border-radius: 12px;
+      padding: 1.5rem;
+      border-top: 3px solid var(--accent);
+    }
+    .card .big { font-size: 2.5rem; font-weight: 800; color: var(--accent); }
+    .card .label { font-size: 1rem; color: var(--muted); margin-top: 0.5rem; }
+    .pipeline { display: flex; gap: 0.75rem; margin-top: 2rem; flex-wrap: wrap; }
+    .step {
+      background: var(--card);
+      border-radius: 10px;
+      padding: 1rem;
+      flex: 1;
+      min-width: 120px;
+      text-align: center;
+    }
+    .step .num { color: var(--blue); font-weight: 800; font-size: 1.2rem; }
+    .step .name { font-weight: 700; margin: 0.4rem 0; }
+    .step .desc { font-size: 0.85rem; color: var(--muted); }
+    .arrow { color: var(--accent); font-size: 1.5rem; align-self: center; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1.5rem; font-size: 1.1rem; }
+    th { text-align: left; color: var(--accent); padding: 0.75rem; border-bottom: 2px solid var(--card); }
+    td { padding: 0.75rem; border-bottom: 1px solid var(--card); color: var(--text); }
+    .nav {
+      position: fixed;
+      bottom: 1.5rem;
+      right: 2rem;
+      display: flex;
+      gap: 0.75rem;
+      align-items: center;
+      z-index: 100;
+    }
+    .nav button {
+      background: var(--card);
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      padding: 0.6rem 1.2rem;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 1rem;
+      font-weight: 600;
+    }
+    .nav button:hover { background: var(--accent); color: var(--bg); }
+    .counter { color: var(--muted); font-size: 0.9rem; min-width: 60px; text-align: center; }
+    .title-sub { font-size: 1.5rem; color: var(--accent); margin-bottom: 2rem; }
+    .hero-line { font-size: 1.1rem; color: var(--muted); margin-top: 3rem; letter-spacing: 0.08em; }
+    .thank { text-align: center; }
+    .thank h1 { font-size: 4rem; }
+  </style>
+</head>
+<body>
+  <div class="deck" id="deck">
+
+    <section class="slide active">
+      <div class="accent-bar"></div>
+      <h1>Smart Parking Guard</h1>
+      <p class="title-sub">AI-Powered Parking Security — No New Cameras Needed</p>
+      <span class="tag">TEAM RDX</span>
+      <p class="hero-line">DETECT → READ PLATE → AUTHORIZE → ALERT INSTANTLY</p>
+      <h3 style="margin-top:2rem">Hackathon 2026</h3>
+    </section>
+
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <h2>The Problem</h2>
+      <h3>Unauthorized parking costs time, money, and security</h3>
+      <ul>
+        <li>Guards cannot watch multiple cameras 24/7</li>
+        <li>Unauthorized vehicles take reserved / private spots</li>
+        <li>Manual plate checks are slow and unreliable</li>
+        <li>New CCTV systems are expensive for apartments & campuses</li>
+        <li>Alerts come too late — vehicle may already be gone</li>
+      </ul>
+    </section>
+
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <h2>Our Solution</h2>
+      <h3>Turn any Wi-Fi camera or Android phone into an AI parking guard</h3>
+      <ul>
+        <li><strong>Detect</strong> vehicles automatically with YOLO AI</li>
+        <li><strong>Read</strong> Indian license plates with OCR</li>
+        <li><strong>Authorize</strong> against a registered vehicle database</li>
+        <li><strong>Alert</strong> security instantly on mobile app with photo proof</li>
+      </ul>
+      <p style="margin-top:1.5rem;color:var(--accent);font-weight:600">Zero new CCTV hardware required</p>
+    </section>
+
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <h2>Impact at a Glance</h2>
+      <div class="grid-3">
+        <div class="card"><div class="big">$0</div><div class="label">Extra camera cost — reuse Android phone</div></div>
+        <div class="card"><div class="big">~5 sec</div><div class="label">Per detection cycle — scan to alert</div></div>
+        <div class="card"><div class="big">100%</div><div class="label">Evidence saved — photo per incident</div></div>
+      </div>
+    </section>
+
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <h2>How It Works</h2>
+      <div class="pipeline">
+        <div class="step"><div class="num">1</div><div class="name">Camera</div><div class="desc">IP Webcam snapshot</div></div>
+        <div class="arrow">→</div>
+        <div class="step"><div class="num">2</div><div class="name">Detect</div><div class="desc">YOLO vehicle</div></div>
+        <div class="arrow">→</div>
+        <div class="step"><div class="num">3</div><div class="name">Plate</div><div class="desc">YOLO + OCR</div></div>
+        <div class="arrow">→</div>
+        <div class="step"><div class="num">4</div><div class="name">Validate</div><div class="desc">Indian format</div></div>
+        <div class="arrow">→</div>
+        <div class="step"><div class="num">5</div><div class="name">Check</div><div class="desc">Registry match</div></div>
+        <div class="arrow">→</div>
+        <div class="step"><div class="num">6</div><div class="name">Alert</div><div class="desc">Mobile app</div></div>
+      </div>
+      <p style="margin-top:2rem;color:var(--muted)">3-frame consensus before alert · Runs every 5 seconds</p>
+    </section>
+
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <h2>Technology Stack</h2>
+      <div class="grid-3">
+        <div class="card">
+          <strong style="color:var(--accent)">AI / CV</strong>
+          <ul style="margin-top:0.75rem;font-size:1rem">
+            <li>YOLO11 vehicle detection</li>
+            <li>License Plate YOLO</li>
+            <li>EasyOCR + OpenCV</li>
+          </ul>
+        </div>
+        <div class="card">
+          <strong style="color:var(--accent)">Backend</strong>
+          <ul style="margin-top:0.75rem;font-size:1rem">
+            <li>Python + FastAPI</li>
+            <li>WebSocket live events</li>
+            <li>SQL Server</li>
+          </ul>
+        </div>
+        <div class="card">
+          <strong style="color:var(--accent)">Mobile</strong>
+          <ul style="margin-top:0.75rem;font-size:1rem">
+            <li>React Native app</li>
+            <li>Live monitor + alerts</li>
+            <li>Vehicle registry</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <h2>Mobile App</h2>
+      <table>
+        <tr><th>Screen</th><th>What it does</th></tr>
+        <tr><td>Dashboard</td><td>Live stats, unauthorized count</td></tr>
+        <tr><td>Live Monitor</td><td>Camera feed + detection overlay</td></tr>
+        <tr><td>Alerts</td><td>Active / Acked / Resolved incidents</td></tr>
+        <tr><td>Vehicles</td><td>Register authorized plates</td></tr>
+        <tr><td>Settings</td><td>AI thresholds, scan interval</td></tr>
+      </table>
+    </section>
+
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <h2>Why Team RDX Stands Out</h2>
+      <div class="grid-2">
+        <ul>
+          <li>Reuse existing cameras — no new hardware</li>
+          <li>Dual YOLO — vehicle + plate models</li>
+          <li>Indian plate intelligence + OCR repair</li>
+        </ul>
+        <ul>
+          <li>Multi-pass OCR with voting</li>
+          <li>3-frame consensus — no false alerts</li>
+          <li>Full evidence trail in database</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <h2>Live Demo (2 min)</h2>
+      <table>
+        <tr><th>#</th><th>Step</th></tr>
+        <tr><td>1</td><td>IP Webcam on Android phone facing parking area</td></tr>
+        <tr><td>2</td><td>Backend scans every 5 seconds</td></tr>
+        <tr><td>3</td><td>Unauthorized vehicle enters → YOLO detects</td></tr>
+        <tr><td>4</td><td>Plate read: TN 50 AK 4747 → not in registry</td></tr>
+        <tr><td>5</td><td>Alert on mobile with photo</td></tr>
+        <tr><td>6</td><td>Guard acknowledges → resolves incident</td></tr>
+      </table>
+    </section>
+
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <h2>Results</h2>
+      <ul>
+        <li>End-to-end working prototype — backend + mobile + database</li>
+        <li>Real-time IP Webcam detection</li>
+        <li>Indian plates tested: TN 50 AK 4747, KA 01 AB 1234</li>
+        <li>29 automated backend tests passing</li>
+        <li>Ready for live hackathon demo</li>
+      </ul>
+    </section>
+
+    <section class="slide thank">
+      <h1>Thank You!</h1>
+      <p class="title-sub" style="text-align:center">Smart Parking Guard · Team RDX</p>
+      <p style="color:var(--muted);margin-top:2rem;text-align:center">Questions? · Live demo ready · API: :8080/docs</p>
+    </section>
+
+  </div>
+
+  <div class="nav">
+    <button onclick="prev()">← Prev</button>
+    <span class="counter" id="counter">1 / 11</span>
+    <button onclick="next()">Next →</button>
+  </div>
+
+  <script>
+    const slides = document.querySelectorAll('.slide');
+    let current = 0;
+    function show(n) {
+      slides[current].classList.remove('active');
+      current = (n + slides.length) % slides.length;
+      slides[current].classList.add('active');
+      document.getElementById('counter').textContent = (current + 1) + ' / ' + slides.length;
+    }
+    function next() { show(current + 1); }
+    function prev() { show(current - 1); }
+    document.addEventListener('keydown', e => {
+      if (e.key === 'ArrowRight' || e.key === ' ') next();
+      if (e.key === 'ArrowLeft') prev();
+    });
+  </script>
+</body>
+</html>

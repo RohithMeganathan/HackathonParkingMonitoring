@@ -7,6 +7,8 @@ from app.utils.plate import (
     is_plausible_plate_number,
     normalize_plate_from_ocr,
     normalize_plate_number,
+    pick_plate_consensus,
+    plates_are_ocr_variants,
     repair_indian_plate_ocr,
 )
 
@@ -60,3 +62,21 @@ def test_repair_tt_misread_as_tn_shuffled() -> None:
 
 def test_format_plate_display() -> None:
     assert format_plate_display("TN50AK4747") == "TN 50 AK 4747"
+
+
+def test_plates_are_ocr_variants_for_noisy_reads() -> None:
+    assert plates_are_ocr_variants("TN50AK4747", "TN47AK4750")
+    assert plates_are_ocr_variants("TN50AK4747", "TN50AK4767")
+    assert plates_are_ocr_variants("TN47AK5047", "TN50AK4747")
+    assert not plates_are_ocr_variants("TN50AK4747", "KA01AB1234")
+
+
+def test_pick_plate_consensus_groups_noisy_reads() -> None:
+    reads = [
+        "TN50AK4747",
+        "TN47AK4750",
+        "TN50AK4767",
+        "TN50AK4747",
+        "KA01AB1234",
+    ]
+    assert pick_plate_consensus(reads, min_count=3) == "TN50AK4747"

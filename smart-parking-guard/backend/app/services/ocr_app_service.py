@@ -111,11 +111,11 @@ class OCRApplicationService:
                 if not is_heuristic and plate.confidence < min_conf:
                     continue
                 x1, y1, x2, y2 = plate.bbox
-                pad_x = max(6, int((x2 - x1) * 0.12))
-                pad_y = max(4, int((y2 - y1) * 0.20))
-                x1, y1 = max(0, x1 - pad_x), max(0, y1 - pad_y)
-                x2, y2 = min(w, x2 + pad_x), min(h, y2 + pad_y)
-                crop = frame[y1:y2, x1:x2]
+                pad_x = max(12, int((x2 - x1) * 0.18))
+                pad_y = max(10, int((y2 - y1) * 0.25))
+                px1, py1 = max(0, x1 - pad_x), max(0, y1 - pad_y)
+                px2, py2 = min(w, x2 + pad_x), min(h, y2 + pad_y)
+                crop = frame[py1:py2, px1:px2]
                 if crop.size == 0:
                     continue
                 result = ocr.read_plate(crop)
@@ -123,7 +123,14 @@ class OCRApplicationService:
                 ok, encoded = cv2.imencode(".jpg", crop)
                 if ok:
                     crop_b64 = base64.b64encode(encoded.tobytes()).decode("ascii")
-                readings.append(self._reading_payload(result, plate=plate, crop_b64=crop_b64))
+                readings.append(
+                    self._reading_payload(
+                        result,
+                        plate=plate,
+                        crop_b64=crop_b64,
+                        bbox=(px1, py1, px2, py2),
+                    )
+                )
 
         best = self._pick_best_reading(readings, ocr_threshold)
 
@@ -309,6 +316,7 @@ class OCRApplicationService:
         *,
         plate: PlateDetection | None,
         crop_b64: str | None,
+        bbox: tuple[int, int, int, int] | None = None,
     ) -> dict:
         payload = {
             "plate_text": result.plate_text,
@@ -321,7 +329,10 @@ class OCRApplicationService:
             "bbox": None,
             "plate_image_base64": crop_b64,
         }
-        if plate is not None:
+        if bbox is not None:
+            x1, y1, x2, y2 = bbox
+            payload["bbox"] = {"x1": x1, "y1": y1, "x2": x2, "y2": y2}
+        elif plate is not None:
             x1, y1, x2, y2 = plate.bbox
             payload["bbox"] = {"x1": x1, "y1": y1, "x2": x2, "y2": y2}
         return payload
